@@ -1,0 +1,27 @@
+{
+  "name": "opencode-multitask",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "An interactive, simulated multitasking UI for the OpenCode TUI",
+  "exports": {
+    "./tui": "./src/tui.tsx"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc6 --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.3.2"
+  },
+  "peerDependencies": {
+    "@opentui/core": "0.8.4",
+    "@opentui/solid": "0.8.4",
+    "solid-js": "1.9.17"
+  },
+  "devDependencies": {
+    "@opencode/theme": "2.3.2",
+    "@types/bun": "1.4.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  }
+}

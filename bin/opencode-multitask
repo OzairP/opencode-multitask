@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../opencode-native-transcript" && pwd)
+cd "$ROOT"
+export OPENCODE_CLI_CONFIG_CONTENT='{"experimental":{"session-transcript":true}}'
+exec npm exec --yes --package=bun@1.4.4 -- bun run dev:live "$@"
