@@ -106,6 +106,20 @@ export default Plugin.define({
       })) })
       if (value) choose(value)
     }
+    async function stopWorker() {
+      const id = currentID()
+      if (!id) return
+      await refresh(id)
+      const active = (workers[id] ?? []).filter(activeWorker)
+      if (!active.length) { notify("No active workers."); return }
+      const workerID = await context.ui.dialog.select({ title: "Stop worker", options: active.map((worker) => ({
+        title: `${worker.agent} · ${worker.title}`, value: worker.id, description: worker.status,
+      })) })
+      if (!workerID) return
+      await rpc.stop({ sessionID: id, workerID }, { location: location(id) })
+      await refresh(id)
+      notify("Worker stop requested.")
+    }
 
     createEffect(() => { currentID(); refreshCurrent() })
     const stop = context.data.listen(({ details: event }) => {
@@ -137,6 +151,8 @@ export default Plugin.define({
         slash: { name: "mt-agent" }, run: () => pickAgent().catch(reportError) },
       { id: "multitask.model", title: "Choose worker model", group: "Multitask", palette: true,
         slash: { name: "mt-model" }, run: () => pickModel().catch(reportError) },
+      { id: "multitask.stop", title: "Stop a worker", group: "Multitask", palette: true,
+        slash: { name: "mt-stop" }, run: () => stopWorker().catch(reportError) },
     ] }))
     const tray = context.ui.slot({ append: "session.composer.top", render: (props) => (
       <Show when={settings[props.sessionID]?.enabled}>

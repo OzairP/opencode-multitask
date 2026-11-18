@@ -26,14 +26,20 @@ function fixture() {
     model: { list: async () => ({ data: [{ providerID: "test", id: "chat", enabled: true, type: "chat", capabilities: { tools: true }, variants: [{ id: "high" }] }] }) },
   } as unknown as Plugin.Context
   const pending = new Map<string, unknown[]>()
+  const interrupted: string[] = []
+  const cancelled: string[] = []
   const client = {
     experimental: { job: { list: async () => [] } },
     session: {
       active: async () => Object.fromEntries([...sessions.values()].filter((session) => (session.time.busy ?? 0) > (session.time.idle ?? 0)).map((session) => [session.id, {}])),
-      inbox: { list: async ({ sessionID }: { sessionID: string }) => pending.get(sessionID) ?? [] },
+      interrupt: async ({ sessionID }: { sessionID: string }) => { interrupted.push(sessionID); return { interrupted: true } },
+      inbox: {
+        list: async ({ sessionID }: { sessionID: string }) => pending.get(sessionID) ?? [],
+        cancel: async ({ inboxID }: { inboxID: string }) => { cancelled.push(inboxID) },
+      },
     },
   } as unknown as OpenCodeClient
-  return { context, client, values, instructions, sessions, pending }
+  return { context, client, values, instructions, sessions, pending, interrupted, cancelled }
 }
 
 test("mode persists per session and removes its coordinator instructions on exit", async () => {
@@ -46,6 +52,19 @@ test("mode persists per session and removes its coordinator instructions on exit
   expect((await coordinator.get("ses_other")).enabled).toBe(false)
   await coordinator.set({ sessionID: "ses_parent", enabled: false })
   expect(state.instructions.has("ses_parent")).toBe(false)
+})
+
+test("stop cancels only the selected worker subtree and its pending inputs", async () => {
+  const state = fixture()
+  const coordinator = createCoordinator(state.context, state.client)
+  state.sessions.set("ses_child", { id: "ses_child", parentID: "ses_parent", time: { created: 1, updated: 1 } })
+  state.sessions.set("ses_nested", { id: "ses_nested", parentID: "ses_child", time: { created: 1, updated: 1 } })
+  state.pending.set("ses_child", [{ id: "msg_pending" }])
+  await expect(coordinator.stop("ses_parent", "ses_other")).rejects.toThrow("worker")
+  expect(state.interrupted).toEqual([])
+  await coordinator.stop("ses_parent", "ses_child")
+  expect(state.interrupted.toSorted()).toEqual(["ses_child", "ses_nested"])
+  expect(state.cancelled).toEqual(["msg_pending"])
 })
 
 test("new workers use explicit selections and follow-ups preserve the existing worker", async () => {
