@@ -1,92 +1,95 @@
 import { expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { createStore, reconcile } from "solid-js/store"
+import { createStore } from "solid-js/store"
 import { RGBA } from "@opentui/core"
 import type { Context, KeymapLayer, PanelInput } from "@opencode/plugin/tui/context"
 import plugin, { WorkerRows, WorkerTrace } from "../src/tui"
-import { createDemo, reduceDemo } from "../src/simulation"
+import { defaults } from "../src/rpc"
+import type { Worker } from "../src/workers"
+import { createRoot } from "solid-js"
 
 const color = RGBA.fromHex("#bfbfbf")
 const surface = RGBA.fromHex("#181818")
 const colors = new Proxy({}, { get: () => ({ base: color, selected: surface }) })
 const theme = {
   text: { base: color, muted: color, faint: color, action: colors, feedback: colors },
-  background: { raised: { base: surface }, action: colors, feedback: colors },
-  border: { base: color },
+  background: { raised: { base: surface }, action: colors, feedback: colors }, border: { base: color },
 } as Context["theme"]
+const worker: Worker = { id: "ses_worker", parentID: "ses_parent", agent: "general", title: "Inspect plugin APIs", modelLabel: "test/chat", status: "running", depth: 0 }
 
-test("slash commands stay available from the composer and block mode exit during work", async () => {
+test.each([80, 38])("real workers stack above the composer at width %i", async (width) => {
+  const [workers, setWorkers] = createStore<Worker[]>([worker, { ...worker, id: "ses_second", title: "Check layout", status: "waiting" }])
+  const screen = await testRender(() => <WorkerRows context={{ theme } as Context} settings={{ ...defaults, enabled: true }} workers={workers} frame={0}
+    choose={() => {}} agent={() => {}} model={() => {}} />, { width, height: 12 })
+  try {
+    await screen.renderOnce()
+    const frame = screen.captureCharFrame()
+    expect(frame).toContain("Inherit parent")
+    expect(frame.split("\n").filter((line) => line.includes("general ·"))).toHaveLength(2)
+    expect(frame).toContain("waiting")
+    expect(frame).not.toContain("simulation")
+    setWorkers(0, "status", "done")
+    await screen.renderOnce()
+    expect(screen.captureCharFrame()).toContain("✓ general")
+    expect(screen.captureCharFrame()).not.toContain("final reply")
+  } finally { await screen.dispose() }
+})
+
+test("native pane receives the real session ID and provides only read-only pane controls", async () => {
   const layers: (() => KeymapLayer)[] = []
+  const context = { theme,
+    ui: { experimental: { sessionTranscript: (input: { sessionID: string }) => <text>Native session {input.sessionID}</text> } },
+    keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory) },
+  } as unknown as Context
+  const panel = { name: "opencode-multitask.trace", sessionID: "ses_parent", width: 70, focused: true,
+    presentation: "panel", focus() {}, close() {}, toggleFullscreen() {},
+  } satisfies PanelInput
+  const screen = await testRender(() => <WorkerTrace context={context} panel={panel} worker={worker} />, { width: 70, height: 18 })
+  try {
+    await screen.renderOnce()
+    expect(screen.captureCharFrame()).toContain("Native session ses_worker")
+    expect(screen.captureCharFrame()).toContain("read-only")
+    expect(layers.flatMap((layer) => layer().commands ?? []).map((command) => command.bind)).toEqual(["f", "escape"])
+  } finally { await screen.dispose() }
+})
+
+test("composer commands use persistent mode and reconcile after reconnect", async () => {
+  const layers: (() => KeymapLayer)[] = []
+  const listeners: Parameters<Context["data"]["listen"]>[0][] = []
   const notices: string[] = []
+  const state = { settings: { ...defaults }, reads: 0 }
   const context = {
-    options: { sessionID: "test" },
-    storage: { memory: (_key: string, options: { initial: object }) => [options.initial, (mutate: (value: object) => void) => mutate(options.initial)] },
+    options: {}, location: { directory: "/project" },
+    client: {
+      rpc: () => ({
+        get: async () => { state.reads++; return state.settings },
+        set: async (input: { enabled: boolean }) => { state.settings = { ...state.settings, enabled: input.enabled }; return state.settings },
+        events: { on: () => () => {} },
+      }),
+      session: { list: async () => ({ data: [], cursor: {} }), active: async () => ({}) },
+      experimental: { job: { list: async () => [] } },
+    },
+    data: { session: { get: () => undefined }, listen: (listener: Parameters<Context["data"]["listen"]>[0]) => { listeners.push(listener); return () => {} } },
     keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory) },
     ui: {
-      router: { current: () => ({ type: "session", sessionID: "test" }) },
-      slot: () => () => {}, panel: { close() {} },
+      router: { current: () => ({ type: "session", sessionID: "ses_parent" }) },
+      slot: () => () => {}, panel: { current: () => undefined, close() {} },
       toast: { show: ({ message }: { message: string }) => notices.push(message) },
     },
   } as unknown as Context
-  const cleanup = await plugin.setup(context)
+  const root = createRoot((dispose) => ({ dispose, cleanup: plugin.setup(context) }))
   try {
+    const commands = layers[0]().commands!
     expect(layers[0]().mode).toBe("global")
-    const toggle = layers[0]().commands?.find((command) => command.slash?.name === "multitask")!
-    await toggle.run()
+    expect(commands.some((command) => command.slash?.name === "mt-demo")).toBe(false)
+    await commands.find((command) => command.slash?.name === "multitask")!.run()
+    expect(state.settings.enabled).toBe(true)
     expect(notices.at(-1)).toContain("Multitask on")
-    await toggle.run()
-    expect(notices.at(-1)).toContain("Can't leave multitask mode: 3 workers")
-  } finally { await cleanup?.() }
+    const reads = state.reads
+    listeners[0]({ details: { type: "server.connected", data: {} } } as Parameters<typeof listeners[0]>[0])
+    await Promise.resolve()
+    expect(state.reads).toBeGreaterThan(reads)
+    await commands.find((command) => command.slash?.name === "multitask")!.run()
+    expect(state.settings.enabled).toBe(false)
+  } finally { await (await root.cleanup)?.(); root.dispose() }
 })
-
-test("workers stack vertically with status, agent, and title; final replies stay on the coordinator side", async () => {
-  const [demo, setDemo] = createStore(reduceDemo(createDemo(), { type: "toggle" }))
-  const screen = await testRender(() => <WorkerRows context={{ theme } as Context} demo={demo} frame={0}
-    choose={() => {}} agent={() => {}} model={() => {}} />, { width: 80, height: 18 })
-  try {
-    await screen.flush()
-    const rows = screen.captureCharFrame().split("\n")
-    const workers = rows.filter((line) => line.includes("general ·"))
-    expect(workers).toHaveLength(3)
-    expect(workers[0]).toContain("⠋ general · Inspect the plugin APIs")
-    expect(workers[1]).toContain("Review the interaction flow")
-    expect(workers[2]).toContain("Verify the terminal layout")
-    expect(screen.captureCharFrame()).not.toContain("answer")
-    const done = Array.from({ length: 100 }).reduce((state) => reduceDemo(state, { type: "tick" }), demo)
-    setDemo(reconcile(done))
-    await screen.flush()
-    expect(screen.captureCharFrame()).toContain("✓ general")
-    expect(screen.captureCharFrame()).toContain("simulated final reply")
-  } finally { await screen.dispose() }
-})
-
-test("worker split shows the whole read-only trace with scrolling and no worker controls", async () => {
-  const demo = Array.from({ length: 100 }).reduce(
-    (state) => reduceDemo(state, { type: "tick" }), reduceDemo(createDemo(), { type: "toggle" }),
-  )
-  const layers: (() => KeymapLayer)[] = []
-  const context = { theme, ui: {}, keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory) } } as unknown as Context
-  const panel = {
-    name: "opencode-multitask.trace", sessionID: "test", width: 60, focused: true,
-    presentation: "panel", focus() {}, close() {}, toggleFullscreen() {},
-  } satisfies PanelInput
-  const screen = await testRender(() => <WorkerTrace context={context} panel={panel} worker={demo.workers[0]} frame={0} />,
-    { width: 60, height: 24 })
-  try {
-    await screen.flush()
-    const commands = layers.flatMap((layer) => layer().commands ?? [])
-    expect(commands.every((command) => !/steer|answer|retry|stop|queue/i.test(command.title ?? ""))).toBe(true)
-    await commands.find((command) => command.bind === "home")!.run()
-    await screen.flush()
-    expect(screen.captureCharFrame()).toContain("Coordinator")
-    expect(screen.captureCharFrame()).toContain("read-only · simulation")
-    await commands.find((command) => command.bind === "end")!.run()
-    await screen.flush()
-    expect(screen.captureCharFrame()).toContain("Final response returned to coordinator")
-    expect(screen.captureCharFrame()).toContain("bun test")
-    screen.resize(38, 20)
-    await screen.flush()
-    expect(screen.captureCharFrame()).toContain("read-only")
-    expect(screen.captureCharFrame()).toContain("esc close")
-  } finally { await screen.dispose() }
-}, 15000)
