@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { createCoordinator } from "./coordinator"
 import { Multitask } from "./rpc"
+import { applySelection } from "./delegation"
 
 export default Plugin.define({
   id: "opencode-multitask",
@@ -13,6 +14,10 @@ export default Plugin.define({
         await rpc.events.emit("changed", { sessionID: input.sessionID, settings })
         return settings
       },
+    })
+    await context.tool.hook("execute.before", async (event) => {
+      if (event.tool !== "subagent") return
+      event.input = await applySelection(context, coordinator, event.sessionID, event.input)
     })
   },
 })
