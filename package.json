@@ -5,6 +5,8 @@
   "type": "module",
   "description": "An interactive, simulated multitasking UI for the OpenCode TUI",
   "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
     "./tui": "./src/tui.tsx"
   },
   "scripts": {
@@ -12,7 +14,9 @@
     "typecheck": "tsc6 --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "2.3.2"
+    "@opencode/client": "2.3.2",
+    "@opencode/plugin": "2.3.2",
+    "effect": "4.1.0"
   },
   "peerDependencies": {
     "@opentui/core": "0.8.4",

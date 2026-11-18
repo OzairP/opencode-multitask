@@ -5,7 +5,9 @@
     "": {
       "name": "opencode-multitask",
       "dependencies": {
+        "@opencode/client": "2.3.2",
         "@opencode/plugin": "2.3.2",
+        "effect": "4.1.0",
       },
       "devDependencies": {
         "@opencode/theme": "2.3.2",
