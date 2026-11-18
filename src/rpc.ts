@@ -26,10 +26,12 @@ export const Multitask = Rpc.define({
     set: {
       input: Schema.toStandardSchemaV1(SettingsChange),
       output: Schema.toStandardSchemaV1(Settings),
+      errors: { rejected: Schema.toStandardSchemaV1(Schema.Struct({})) },
     },
     stop: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String, workerID: Schema.String })),
       output: Schema.toStandardSchemaV1(Schema.Struct({ stopped: Schema.Array(Schema.String) })),
+      errors: { rejected: Schema.toStandardSchemaV1(Schema.Struct({})) },
     },
   },
   events: {

@@ -1,4 +1,4 @@
-import type { OpenCodeClient, SessionInfo, SessionMessageInfo } from "@opencode/client"
+import type { OpenCodeClient, OpenCodeEvent, SessionInfo, SessionMessageInfo } from "@opencode/client"
 
 export type Worker = {
   id: string
@@ -17,7 +17,7 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string): Pr
     do {
       const page = await client.session.list({ parentID, limit: 100, cursor })
       sessions.push(...page.data)
-      cursor = page.cursor.next
+      cursor = page.cursor.next ?? undefined
     } while (cursor)
     return (await Promise.all(sessions.map(async (session) => [
       { session, depth }, ...await children(session.id, depth + 1),
@@ -48,6 +48,16 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string): Pr
 
 export function activeWorker(worker: Worker) {
   return worker.status === "running" || worker.status === "queued" || worker.status === "waiting"
+}
+
+export function affectsWorkers(event: OpenCodeEvent, sessionID: string, workers: readonly Worker[]) {
+  if (event.type === "server.connected" || event.type === "plugin.updated") return true
+  const data = event.type === "form.created" ? event.data.form : event.data
+  if (!data || typeof data !== "object") return false
+  const ids = new Set([sessionID, ...workers.map((worker) => worker.id)])
+  const relevant = ("sessionID" in data && typeof data.sessionID === "string" && ids.has(data.sessionID)) ||
+    ("parentID" in data && typeof data.parentID === "string" && ids.has(data.parentID))
+  return relevant && /^(session\.(created|deleted|renamed|execution\.|inbox\.|shell\.|tool\.(success|failed)|synthetic|model\.selected|agent\.selected)|permission\.|form\.)/.test(event.type)
 }
 
 export function traceEntries(messages: readonly SessionMessageInfo[]) {

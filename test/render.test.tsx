@@ -7,6 +7,7 @@ import plugin, { WorkerRows, WorkerTrace } from "../src/tui"
 import { defaults } from "../src/rpc"
 import type { Worker } from "../src/workers"
 import { createRoot } from "solid-js"
+import type { SessionMessageInfo } from "@opencode/client"
 
 const color = RGBA.fromHex("#bfbfbf")
 const surface = RGBA.fromHex("#181818")
@@ -92,4 +93,38 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
     await commands.find((command) => command.slash?.name === "multitask")!.run()
     expect(state.settings.enabled).toBe(false)
   } finally { await (await root.cleanup)?.(); root.dispose() }
+})
+
+test("plain transcript loads every page and refreshes real output on reconnect", async () => {
+  const listeners: Parameters<Context["data"]["listen"]>[0][] = []
+  const layers: (() => KeymapLayer)[] = []
+  const first: SessionMessageInfo = { id: "msg_first", type: "user", time: { created: 1 }, text: "Coordinator request" }
+  const second = { id: "msg_second", type: "assistant", time: { created: 2 }, agent: "general", model: { providerID: "test", id: "chat" }, content: [{ type: "text", text: "Actual worker output" }] } satisfies SessionMessageInfo
+  const finished = Promise.withResolvers<void>()
+  const context = { theme, ui: {},
+    keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory) },
+    data: { listen: (listener: Parameters<Context["data"]["listen"]>[0]) => { listeners.push(listener); return () => {} } },
+    client: { message: { list: async ({ cursor }: { cursor?: string }) => {
+      if (!cursor) return { data: [first], cursor: { next: "page2" } }
+      finished.resolve()
+      return { data: [second], cursor: {} }
+    } } },
+  } as unknown as Context
+  const panel = { name: "opencode-multitask.trace", sessionID: "ses_parent", width: 70, focused: true,
+    presentation: "panel", focus() {}, close() {}, toggleFullscreen() {},
+  } satisfies PanelInput
+  const screen = await testRender(() => <WorkerTrace context={context} panel={panel} worker={worker} />, { width: 70, height: 18 })
+  try {
+    await finished.promise
+    await screen.renderOnce()
+    expect(screen.captureCharFrame()).toContain("Coordinator request")
+    expect(screen.captureCharFrame()).toContain("Actual worker output")
+    expect(layers.flatMap((layer) => layer().commands ?? []).every((command) => !/stop|steer|retry/.test(command.title ?? ""))).toBe(true)
+    second.content[0].text = "Updated worker output"
+    listeners[0]({ details: { type: "server.connected", data: {} } } as Parameters<typeof listeners[0]>[0])
+    await Promise.resolve()
+    await Promise.resolve()
+    await screen.renderOnce()
+    expect(screen.captureCharFrame()).toContain("Updated worker output")
+  } finally { await screen.dispose() }
 })

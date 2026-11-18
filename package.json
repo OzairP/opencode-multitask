@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "An interactive, simulated multitasking UI for the OpenCode TUI",
+  "description": "Live multitask coordination and read-only worker transcripts for OpenCode",
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc6 --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@opencode/client": "2.3.2",
@@ -26,6 +26,6 @@
   "devDependencies": {
     "@opencode/theme": "2.3.2",
     "@types/bun": "1.4.3",
-    "typescript": "npm:@typescript/typescript6@6.0.2"
+    "typescript": "6.0.2"
   }
 }

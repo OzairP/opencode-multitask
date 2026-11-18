@@ -75,6 +75,8 @@ test("new workers use explicit selections and follow-ups preserve the existing w
   await coordinator.set({ sessionID: "ses_parent", enabled: true })
   const selected = await applySelection(state.context, coordinator, "ses_parent", input)
   expect(selected).toMatchObject({ agent: "general", model: "test/chat#high" })
+  await coordinator.set({ sessionID: "ses_parent", model: "test/chat" })
+  expect(await applySelection(state.context, coordinator, "ses_parent", input)).toMatchObject({ agent: "general", model: "test/chat" })
   state.sessions.set("ses_child", { id: "ses_child", parentID: "ses_parent", agent: "general", model: { providerID: "test", id: "chat" }, time: { created: 2, updated: 2 } })
   const followup = await applySelection(state.context, coordinator, "ses_parent", { ...input, sessionID: "ses_child" })
   expect(followup).toMatchObject({ agent: "general", model: "test/chat", prompt: input.prompt })

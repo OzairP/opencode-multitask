@@ -14,7 +14,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const endpoint = await discover({ version: context.app.version })
     if (!endpoint) throw new Error("The OpenCode background service is unavailable.")
     const connection = OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) })
-    const info = await connection.info.get()
+    const info = await connection.server.info()
     if (info.pid !== process.pid) throw new Error("Multitask must connect to the service that loaded this plugin.")
     return connection
   }
@@ -29,7 +29,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     do {
       const page = await context.session.list({ parentID: sessionID, limit: 100, cursor })
       pages.push(...page.data)
-      cursor = page.cursor.next
+      cursor = page.cursor.next ?? undefined
     } while (cursor)
     const nested = await Promise.all(pages.map((child) => children(child.id)))
     return [...pages, ...nested.flat()]

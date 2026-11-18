@@ -10,12 +10,17 @@ export default Plugin.define({
     const coordinator = createCoordinator(context)
     const rpc = await context.rpc.register(Multitask, {
       get: ({ sessionID }) => coordinator.get(sessionID),
-      set: async (input) => {
-        const settings = await coordinator.set(input)
-        await rpc.events.emit("changed", { sessionID: input.sessionID, settings })
-        return settings
+      set: async (input, call) => {
+        try {
+          const settings = await coordinator.set(input)
+          await rpc.events.emit("changed", { sessionID: input.sessionID, settings })
+          return settings
+        } catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
       },
-      stop: ({ sessionID, workerID }) => coordinator.stop(sessionID, workerID),
+      stop: async ({ sessionID, workerID }, call) => {
+        try { return await coordinator.stop(sessionID, workerID) }
+        catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
+      },
     })
     await context.tool.hook("execute.before", async (event) => {
       if (event.tool !== "subagent") return

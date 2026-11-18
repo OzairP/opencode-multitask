@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { nativeTranscript } from "./native"
 import { defaults, Multitask, type Settings, type SettingsChange } from "./rpc"
-import { activeWorker, loadWorkers, traceEntries, type Worker } from "./workers"
+import { activeWorker, affectsWorkers, loadWorkers, traceEntries, type Worker } from "./workers"
 
 const panelName = "opencode-multitask.trace"
 const spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -127,11 +127,7 @@ export default Plugin.define({
       if (!id) return
       if (event.type === "server.connected" || event.type === "plugin.updated") { refreshCurrent(); return }
       if (!settings[id]?.enabled) return
-      const data = event.data
-      const relevant = data && typeof data === "object" &&
-        (("sessionID" in data && (data.sessionID === id || workers[id]?.some((worker) => worker.id === data.sessionID))) ||
-          ("parentID" in data && (data.parentID === id || workers[id]?.some((worker) => worker.id === data.parentID))))
-      if (relevant && /^(session\.(created|deleted|renamed|execution\.|inbox\.|shell\.|tool\.(success|failed)|synthetic|model\.selected|agent\.selected)|permission\.|form\.)/.test(event.type)) refreshCurrent()
+      if (affectsWorkers(event, id, workers[id] ?? [])) refreshCurrent()
     })
     const stopSettings = rpc.events.on("changed", (event) => {
       setSettings(event.data.sessionID, event.data.settings)
@@ -196,7 +192,7 @@ export function WorkerRows(props: {
             {worker.status === "running" ? spinner[props.frame % spinner.length] : worker.status === "done" ? "✓" : worker.status === "failed" ? "!" : worker.status === "cancelled" ? "×" : "·"}{" "}
           </text>
           <text fg={theme.text.base} wrapMode="none" flexGrow={1} minWidth={0}>
-            {worker.depth ? "↳ " : ""}<span attributes={TextAttributes.BOLD}>{worker.agent}</span><span fg={theme.text.muted}> · </span>{worker.title}
+            {worker.depth ? "↳ " : ""}<b>{worker.agent}</b> · {worker.title}
           </text>
           <Show when={worker.status !== "running" && worker.status !== "done"}><text fg={theme.text.muted}> {worker.status}</text></Show>
         </box>}</For>
@@ -247,7 +243,7 @@ function PlainTrace(props: { context: Context; panel: PanelInput; worker: Worker
           do {
             const page = await props.context.client.message.list({ sessionID: id, order: "asc", limit: 100, cursor }, { signal: controller.signal })
             all.push(...page.data)
-            cursor = page.cursor.next
+            cursor = page.cursor.next ?? undefined
           } while (cursor)
           if (!controller.signal.aborted) { setMessages(all); setError("") }
         } while (dirty && !controller.signal.aborted)

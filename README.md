@@ -1,67 +1,76 @@
 # OpenCode Multitask
 
-A minimal **UI + simulation prototype** for OpenCode 2.3.2. Your main conversation stays on the left. Workers appear as vertically stacked rows immediately above its composer:
+Live multitask coordination for OpenCode 2.3.2. The coordinator stays on the left. Real workers appear above its composer.
 
 ```text
-multitask · simulation   general ▾   Inherit parent ▾
-⠋ general · Inspect the plugin APIs
-⠹ general · Review the interaction flow
-✓ general · Verify the terminal layout
+multitask   general ▾   Inherit parent ▾
+⠋ general · Inspect plugin APIs
+✓ general · Check terminal layout
 ```
 
-## Try it
+## Use
 
-- **`/multitask`** (or `/mt`): enter or leave multitask mode. Entering starts three simulated parallel workers. Leaving is blocked until all workers finish, roughly 30 seconds later.
-- **Click a worker row**: view its complete read-only trace beside the main conversation. It streams the delegation prompt, assistant text, tool inputs/outputs, and final reply.
-- **Ctrl+X, then V**, or **`/mt-trace`**: select a worker with the keyboard.
-- **`/mt-agent`** or click the agent name: select an available subagent profile for future simulated delegations.
-- **`/mt-model`** or click the model name: select an available tool-capable chat model, or inherit the parent model.
-- **`/mt-demo <task>`**: simulate the coordinator delegating another task with those choices. This is a prototype control, not direct worker input.
+Run `/multitask`, then send your task through the main composer. The coordinator can delegate independent tasks through OpenCode's native subagent tool.
 
-The trace starts closed. It has no composer or task-management controls. Click it or use **Ctrl+X, then Right** to focus it. **↑/↓**, **J/K**, **Page Up/Down**, **Home/End**, and the mouse wheel scroll the trace. **End** resumes following new output. **Escape** closes it; **F** expands it. Narrow terminals use fullscreen instead of a split.
+- `/multitask` or `/mt` enables or disables mode for this conversation.
+- `/mt-agent` selects the agent for new workers.
+- `/mt-model` selects the model and optional variant for new workers.
+- `/mt-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
+- `/mt-stop` selects a worker to stop. You can also ask the coordinator to stop one.
 
-Workers' exact final messages appear in a compact, scrollable **simulated replies** area on the coordinator side above the rows. Every completed worker reports once; its trace remains available until the next demo run. Worker and model choices apply to future delegations, not workers already running.
+The selected agent and model are explicit choices. **Inherit parent** uses the coordinator's model and variant at delegation time. Existing workers keep their settings when you send follow-ups.
 
-## Simulation boundary
+Send worker follow-ups through the main composer. OpenCode delivers native worker reports into the coordinator's context. The plugin does not duplicate those reports.
 
-The native OpenCode composer still sends real messages to your current conversation. This plugin never intercepts those messages, sends model requests, creates subagents, modifies system instructions, or inserts fake results into real session history. It only reads the available agent/model catalogs for its pickers.
+Mode starts off in each conversation. Settings persist across TUI restarts. Reconnect restores worker rows from server records. Exit waits until workers have no active or pending work.
 
-The companion OpenCode build exposes its native read-only transcript renderer. In that build the right pane uses the same Markdown, tool, diff, and grouping components as the main chat. The released 2.3.2 client falls back to the previous simulated trace rendering.
+## Worker view
 
-## Use the native renderer
+The pane opens only when you select a worker. It shows the actual prompts, assistant output, tool calls, and results.
 
-Launch the custom client against the existing background server and this conversation:
+The pane is read-only. Use **Ctrl+X, Right** to focus it and **Ctrl+X, Left** to return to the coordinator. Scroll with the mouse or **↑/↓**, **J/K**, **Page Up/Down**, **Home/End**. Press **Escape** to close it or **F** to expand it. Narrow terminals use fullscreen.
+
+Rows distinguish queued, running, waiting, done, failed, cancelled, and idle workers. Native permission and question dialogs appear in the coordinator view.
+
+## Native renderer
+
+Use the companion client for OpenCode's native transcript renderer:
 
 ```sh
-~/opatel/opencode-multitask/bin/opencode-multitask --session ses_e1331ac00ffeHHUS5DwtT1bbk7 /Users/opatel
+~/opatel/opencode-multitask/bin/opencode-multitask \
+  --session YOUR_SESSION_ID /path/to/project
 ```
 
-Then run `/multitask` and select a worker. Its header includes **native renderer**. Tool calls use OpenCode's normal grouping; click a group to expand it.
+The launcher runs `~/opatel/opencode-native-transcript` with Bun 1.4.4 against the existing background service. Its pane header includes **native renderer**.
 
-The launcher uses the companion source checkout at `~/opatel/opencode-native-transcript`, selects Bun 1.4.4, and enables the transcript experiment for that process. It connects explicitly to the installed server using `dev:live`; it does not replace or restart that server. The running stock TUI cannot acquire a new host API through plugin hot reload, so the native renderer requires this custom client.
-
-`src/simulation.ts` includes the proposed coordinator instruction for a later live implementation: prefer parallel delegation, keep user communication in the parent, relay follow-ups, and synthesize final results. In this prototype, entering/exiting changes only the demo state. A live implementation would install/remove this session instruction and rely on native child reporting.
+Regular `opencode` uses a plain live transcript fallback. Both clients use real workers. The fallback shows stored message content as text and JSON.
 
 ## Installation
 
-Merge this TUI-only plugin into `~/.config/opencode/cli.json`:
+Add this package to `~/.config/opencode/opencode.jsonc`. The server registration loads both server and TUI parts.
 
-```json
+```jsonc
 {
-  "plugins": [
-    {
-      "package": "/Users/opatel/opatel/opencode-multitask",
-      "options": {
-        "sessionID": "YOUR_SESSION_ID"
-      }
-    }
-  ]
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/Users/opatel/opatel/opencode-multitask"]
 }
 ```
 
-OpenCode hot-reloads the plugin and configuration. The optional `sessionID` limits availability to that conversation. Without it, each conversation gets independent demo state. Mode starts off; nothing opens automatically. State survives plugin reloads in TUI-local memory and resets when the TUI exits.
+Remove the previous TUI-only entry from `cli.json`. OpenCode reloads configuration and plugin sources automatically.
 
-Remove this entry to uninstall. To leave the mode, wait for workers to finish and run `/multitask` again.
+Mode applies per conversation across all projects where the plugin loads. The server plugin uses native session instructions, tool hooks, and typed RPC.
+
+## Considerations
+
+- Real workers use model credits and can edit files under native permissions.
+- Workers share the checkout. Coordinator instructions assign separate file ownership.
+- Mode changes apply at the next model step. Conversation history remains after exit.
+- The coordinator decides which tasks can run in parallel.
+- The local background service provides job and inbox reads omitted from the server plugin SDK. Standalone servers are not supported.
+- Stop cancels pending inputs and interrupts native session execution. Detached background jobs follow OpenCode's own lifecycle.
+- Native and plain transcripts currently mount all loaded rows. Very long histories can use more memory.
+
+Disable multitask mode before uninstalling the server plugin so it removes its instruction entry.
 
 ## Development
 
@@ -71,4 +80,8 @@ bun test
 bun run typecheck
 ```
 
-`src/simulation.ts` owns deterministic mode, worker, and reporting state. `src/tui.tsx` renders rows and a read-only trace using native theme tokens. Tests cover exit blocking, once-only exact final replies, agent/model selection, vertical layout, full trace visibility, scrolling, and read-only controls.
+Use the official `typescript` package. The previous `@typescript/typescript6` alias contained a self-referencing launcher and did not check files.
+
+`src/coordinator.ts` owns mode and stop operations. `src/delegation.ts` applies worker selections. `src/workers.ts` reads live state. `src/tui.tsx` renders controls and transcripts.
+
+The approved design and commit sequence are in `docs/plans/2026-11-18-live-multitask-design.md`.

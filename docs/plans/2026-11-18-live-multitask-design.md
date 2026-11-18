@@ -48,3 +48,5 @@ Test persistence, isolation, exit guards, selections, follow-ups, cancellation, 
 
 - Capture the existing prototype as a baseline before live integration.
 - Use Node 24 with Bun 1.4.4 for host checks that need Node module hooks.
+- Verify that the type-check command reports deliberate type errors before trusting a new compiler package.
+- Return declared RPC errors so users receive the actual rejection reason.
