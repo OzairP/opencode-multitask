@@ -31,7 +31,7 @@ if (revision !== upstream.commit) throw new Error(`Build source must be ${upstre
 const patch = path.join(root, "patches", "native-transcript.patch")
 const patched = Bun.spawnSync(["git", "apply", "--reverse", "--check", patch], { cwd: source, stderr: "pipe" }).exitCode === 0
 if (!patched) await run(["git", "apply", patch], source)
-await run([process.execPath, "install", "--frozen-lockfile"], source)
+await run([process.execPath, "install", "--frozen-lockfile", "--os=darwin", "--cpu=*"], source)
 
 await run([process.execPath, "run", "script/build.ts", "--skip-install", "--skip-web-ui", `--outdir=${nativeOutput}`], path.join(source, "packages/cli"), {
   ...process.env, OPENCODE_TARGET: target, OPENCODE_CHANNEL: "latest", OPENCODE_VERSION: upstream.version,
@@ -59,11 +59,16 @@ if (!launcher.success) throw new AggregateError(launcher.logs, "Launcher build f
 await chmod(path.join(release, "ocm"), 0o755)
 await cp(path.join(root, "README.md"), path.join(release, "README.md"))
 await cp(path.join(source, "LICENSE"), path.join(release, "LICENSE-OpenCode"))
+const bunLicense = await fetch(`https://raw.githubusercontent.com/oven-sh/bun/bun-v${upstream.bun}/LICENSE.md`)
+if (!bunLicense.ok) throw new Error("Could not fetch the pinned Bun runtime license.")
+await Bun.write(path.join(release, "LICENSE-Bun.md"), await bunLicense.text())
+await run(["tar", "-czf", path.join(release, "source.tar.gz"), "-C", root, "src", "cli", "script", "patches", "docs", "test", "README.md", ".gitignore", "upstream.json", "package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "install.sh"], root)
 if (await Bun.file(path.join(root, "install.sh")).exists()) {
   await cp(path.join(root, "install.sh"), path.join(release, "install.sh"))
   await chmod(path.join(release, "install.sh"), 0o755)
 }
-await Bun.write(path.join(release, "manifest.json"), JSON.stringify({ name: pkg.name, version: pkg.version, platform: target, upstream, patchSHA256: createHash("sha256").update(await readFile(patch)).digest("hex") }, null, 2) + "\n")
+const files = Object.fromEntries(await Promise.all(["ocm", "native/opencode", "plugin/index.js", "plugin/tui.js", "plugin/rpc.js", "plugin/package.json"].map(async (file) => [file, createHash("sha256").update(await readFile(path.join(release, file))).digest("hex")])))
+await Bun.write(path.join(release, "manifest.json"), JSON.stringify({ name: pkg.name, version: pkg.version, platform: target, upstream, files, patchSHA256: createHash("sha256").update(await readFile(patch)).digest("hex") }, null, 2) + "\n")
 
 // Preserve notices for the installed build dependencies, including bundled runtime dependencies.
 const notices = new Map<string, string>()

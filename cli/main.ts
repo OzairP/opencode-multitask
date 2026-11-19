@@ -1,10 +1,15 @@
 import { bundleRoot, launch } from "./launcher"
 import pkg from "../package.json"
 import upstream from "../upstream.json"
+import { installBundle } from "./install"
 
 const args = process.argv.slice(2)
 try {
-  if (args.includes("--version") || args.includes("-v")) {
+  if (args[0] === "install") {
+    const result = await installBundle(bundleRoot())
+    console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nRun ocm from any project, then use /multitask.`)
+    if (!result.onPath) console.log(`Add this directory to PATH: ${result.command.slice(0, result.command.lastIndexOf("/"))}`)
+  } else if (args.includes("--version") || args.includes("-v")) {
     console.log(`ocm ${pkg.version} (OpenCode ${upstream.version}, native transcripts)`)
   } else if (args.includes("--help") || args.includes("-h")) {
     console.log(`OpenCode Multitask — native worker transcripts
@@ -15,6 +20,7 @@ Usage: ocm [directory] [options]
   ocm -c              Continue the last session
   ocm ~/code/project  Open another project
   ocm -s SESSION_ID   Resume a specific session
+  ocm install         Install this bundle for your user
 
 Use /multitask in the TUI to enable coordination.
 The client shares your existing OpenCode service and configuration.

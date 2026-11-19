@@ -41,6 +41,10 @@ The release includes OpenCode's MIT license and the license files found in insta
 
 The compiled executables include the Bun runtime. Keep the upstream notices with the release archive.
 
+`source.tar.gz` includes plugin and launcher sources, tests, build scripts, and the upstream patch. `upstream.json` identifies the corresponding OpenCode source.
+
+The build is pinned and repeatable. The archive includes timestamps, so repeated builds are not guaranteed to produce identical bytes.
+
 ## Publish
 
 Publish the archive and checksum together. A release upload requires separate approval.

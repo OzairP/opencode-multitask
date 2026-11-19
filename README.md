@@ -10,6 +10,25 @@ multitask   general ▾   Inherit parent ▾
 
 ## Use
 
+Install the macOS release once, then run `ocm` from any project:
+
+```sh
+tar -xzf opencode-multitask-0.1.0-darwin-arm64.tar.gz
+./opencode-multitask-0.1.0-darwin-arm64/install.sh
+ocm
+```
+
+Use `darwin-x64` on Intel Macs when a verified Intel release is available. OpenCode 2.3.2 must already be installed.
+
+The bundle includes its runtimes. Node, npm, Bun, and development checkouts are not required.
+
+```sh
+ocm                  # Open in the current directory
+ocm -c               # Continue the last session
+ocm ~/code/project   # Open another project
+ocm -s SESSION_ID    # Resume a specific session
+```
+
 Run `/multitask`, then send your task through the main composer. The coordinator can delegate independent tasks through OpenCode's native subagent tool.
 
 - `/multitask` or `/mt` enables or disables mode for this conversation.
@@ -34,20 +53,37 @@ Rows distinguish queued, running, waiting, done, failed, cancelled, and idle wor
 
 ## Native renderer
 
-Use the companion client for OpenCode's native transcript renderer:
+`ocm` enables OpenCode's native transcript renderer automatically. Its pane header includes **native renderer**.
+
+The launcher preserves your current directory and inline CLI preferences. It connects to the existing managed service and uses your credentials and session history.
+
+The development launcher remains available for work on the host extension:
 
 ```sh
 ~/opatel/opencode-multitask/bin/opencode-multitask \
   --session YOUR_SESSION_ID /path/to/project
 ```
 
-The launcher runs `~/opatel/opencode-native-transcript` with Bun 1.4.4 against the existing background service. Its pane header includes **native renderer**.
+That development command requires the companion checkout. The installed `ocm` command is independent of both source repositories.
 
 Regular `opencode` uses a plain live transcript fallback. Both clients use real workers. The fallback shows stored message content as text and JSON.
 
 ## Installation
 
-Add this package to `~/.config/opencode/opencode.jsonc`. The server registration loads both server and TUI parts.
+The release installer performs these steps:
+
+- Copies the bundle into `~/.local/share/opencode-multitask/releases/`.
+- Creates `~/.local/bin/ocm`.
+- Registers the installed plugin in the global OpenCode configuration.
+- Replaces a previous local registration of this plugin.
+- Preserves configuration comments, unrelated plugins, and existing plugin options.
+- Saves a backup before a configuration change.
+
+The installer respects `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `OCM_BIN_DIR`. It prints a PATH instruction when required.
+
+To update, extract the next compatible archive and run its `install.sh`. Old version directories remain available.
+
+For source development only, add the local plugin directory to `~/.config/opencode/opencode.jsonc`:
 
 ```jsonc
 {
@@ -72,6 +108,8 @@ Mode applies per conversation across all projects where the plugin loads. The se
 
 Disable multitask mode before uninstalling the server plugin so it removes its instruction entry.
 
+To remove the installed bundle, remove its plugin entry from the global configuration. Then remove `~/.local/bin/ocm` and `~/.local/share/opencode-multitask`.
+
 ## Development
 
 ```sh
@@ -85,3 +123,5 @@ Use the official `typescript` package. The previous `@typescript/typescript6` al
 `src/coordinator.ts` owns mode and stop operations. `src/delegation.ts` applies worker selections. `src/workers.ts` reads live state. `src/tui.tsx` renders controls and transcripts.
 
 The approved design and commit sequence are in `docs/plans/2026-11-18-live-multitask-design.md`.
+
+See `docs/releasing.md` for reproducible macOS builds and release verification.
