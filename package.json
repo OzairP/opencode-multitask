@@ -11,7 +11,8 @@
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "package": "bun script/package.ts"
   },
   "dependencies": {
     "@opencode/client": "2.3.2",

@@ -1,0 +1,785 @@
+diff --git a/packages/plugin/src/tui/context.ts b/packages/plugin/src/tui/context.ts
+index fe641b39d..1b388a4b3 100644
+--- a/packages/plugin/src/tui/context.ts
++++ b/packages/plugin/src/tui/context.ts
+@@ -488,6 +488,10 @@ export interface Keymap {
+ }
+ 
+ export interface UI {
++  readonly experimental: {
++    /** Experimental: render the native read-only transcript inside a plugin-owned layout. */
++    sessionTranscript(input: SessionTranscriptInput): JSX.Element
++  }
+   readonly dialog: Dialog
+   readonly toast: Toast
+   readonly format: {
+@@ -541,6 +545,17 @@ export interface UI {
+   readonly slot: (claim: SlotClaim) => () => void
+ }
+ 
++/** Experimental: may change without compatibility guarantees. No composer or session mutations are exposed. */
++export interface SessionTranscriptInput {
++  readonly sessionID: string
++  readonly width: number
++  readonly focused?: boolean
++  /** Supply projected messages for a local preview. When omitted, subscribe to the session's live history. */
++  readonly messages?: readonly SessionMessageInfo[]
++  /** Directory used to format file paths in a local preview. */
++  readonly directory?: string
++}
++
+ export interface Context {
+   readonly options: Readonly<Record<string, any>>
+   readonly location: LocationRef | undefined
+diff --git a/packages/tui/README.md b/packages/tui/README.md
+new file mode 100644
+index 000000000..030663cad
+--- /dev/null
++++ b/packages/tui/README.md
+@@ -0,0 +1,36 @@
++# Native transcript embedding
++
++The experimental TUI plugin API can embed the production session transcript in a plugin panel. Enable **Plugin session transcripts** through `/experiments`, or set `experimental.session-transcript` to `true` in `cli.json`.
++
++```tsx
++context.ui.experimental.sessionTranscript({
++  sessionID: childID,
++  get width() { return panel.width },
++  get focused() { return panel.focused },
++})
++```
++
++Call this during slot rendering. It returns JSX and uses the same `SessionRowView`, Markdown, reasoning, tool, diff, and grouping renderers as the main conversation. The plugin owns the surrounding header and panel close/fullscreen actions. The native view owns its scroll keys while focused.
++
++The view has no composer, permission approval, pending-input actions, or session mutation controls. Session links and child navigation do not replace the parent route. Opening the view does not change the parent's directory, model, draft, or scroll state. Tool disclosure and text selection remain available.
++
++Supply `messages` to render local projected messages without loading or creating a session. This supports simulations and fixture-driven previews. `directory` scopes file-path formatting for those previews.
++
++```tsx
++context.ui.experimental.sessionTranscript({
++  sessionID: "ses_preview",
++  get messages() { return simulatedMessages() },
++  directory: "/project",
++  get width() { return panel.width },
++  get focused() { return panel.focused },
++})
++```
++
++Without `messages`, the view reads live session history through the existing client data store and subscribes to message updates. Scrolling to the top loads older pages. All loaded rows currently mount; the main conversation's large-history mount budget is not yet applied to the embedded view.
++
++Focused verification from this package:
++
++```sh
++bun typecheck
++bun test --timeout 30000 test/session-transcript.test.tsx test/session-panel.test.tsx
++```
+diff --git a/packages/tui/src/component/dialog-experiments.tsx b/packages/tui/src/component/dialog-experiments.tsx
+index 4000fa0c3..5caf79eea 100644
+--- a/packages/tui/src/component/dialog-experiments.tsx
++++ b/packages/tui/src/component/dialog-experiments.tsx
+@@ -15,6 +15,11 @@ type Experiment = {
+ // experiment either graduates (delete the entry, make the behavior
+ // unconditional) or dies (delete the entry and the branch it gated).
+ export const experiments: Experiment[] = [
++  {
++    id: "session-transcript",
++    title: "Plugin session transcripts",
++    description: "Let plugins embed the native read-only conversation renderer",
++  },
+   {
+     id: "new-designs",
+     title: "New designs",
+diff --git a/packages/tui/src/context/path-format.tsx b/packages/tui/src/context/path-format.tsx
+index 73d51c35f..bcad47708 100644
+--- a/packages/tui/src/context/path-format.tsx
++++ b/packages/tui/src/context/path-format.tsx
+@@ -1,12 +1,21 @@
+ import { formatPath } from "../util/path-format"
+ import { useLocation } from "./location"
+ import { useTuiPaths } from "./runtime"
++import { createContext, useContext, type ParentProps } from "solid-js"
++
++const context = createContext<() => string | undefined>()
++
++export function PathFormatProvider(props: ParentProps<{ directory: string | undefined }>) {
++  return <context.Provider value={() => props.directory}>{props.children}</context.Provider>
++}
+ 
+ export function usePathFormatter() {
+   const paths = useTuiPaths()
+   const location = useLocation()
++  const directory = useContext(context)
++  const base = () => directory?.() ?? location.current?.directory ?? paths.cwd
+   return {
+-    path: () => location.current?.directory || paths.cwd,
+-    format: (input?: string) => formatPath(input, { base: location.current?.directory || paths.cwd, home: paths.home }),
++    path: base,
++    format: (input?: string) => formatPath(input, { base: base(), home: paths.home }),
+   }
+ }
+diff --git a/packages/tui/src/plugin/api.tsx b/packages/tui/src/plugin/api.tsx
+index c79b86a37..8f17de462 100644
+--- a/packages/tui/src/plugin/api.tsx
++++ b/packages/tui/src/plugin/api.tsx
+@@ -6,9 +6,11 @@ import {
+   createUniqueId,
+   ErrorBoundary,
+   getOwner,
++  lazy,
+   onCleanup,
+   onMount,
+   runWithOwner,
++  Suspense,
+   untrack,
+   type JSX,
+   type ParentProps,
+@@ -46,6 +48,12 @@ import { useOptionalPanel } from "../context/panel"
+ import { useLocal } from "../context/local"
+ import { errorMessage } from "../util/error"
+ import { abbreviateHome } from "../util/path-format"
++import { useConfig } from "../config"
++
++const Transcript = lazy(async () => {
++  const { SessionTranscript } = await import("../routes/session")
++  return { default: SessionTranscript }
++})
+ 
+ export type Dispose = () => Promise<void>
+ 
+@@ -96,6 +104,7 @@ export function usePluginHost() {
+     sessionTabs: useSessionTabs(),
+     panel: useOptionalPanel(),
+     local: useLocal(),
++    config: useConfig(),
+   }
+ }
+ 
+@@ -220,6 +229,17 @@ export function createPluginContext(input: {
+       memory: (key, options) => host.storage.memory(`plugin.${input.id}.${key}`, options),
+     },
+     ui: {
++      experimental: {
++        sessionTranscript(props) {
++          if (!host.config.data.experimental?.["session-transcript"])
++            return <text>Enable Plugin session transcripts in /experiments.</text>
++          return (
++            <Suspense fallback={null}>
++              <Transcript {...props} />
++            </Suspense>
++          )
++        },
++      },
+       dialog: dialogApi,
+       toast: toastApi,
+       format: {
+diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
+index cd04436f4..770eb58db 100644
+--- a/packages/tui/src/routes/session/index.tsx
++++ b/packages/tui/src/routes/session/index.tsx
+@@ -16,7 +16,8 @@ import path from "node:path"
+ import { EOL, tmpdir } from "node:os"
+ import { mkdir, writeFile } from "node:fs/promises"
+ import { useRoute, useRouteData } from "../../context/route"
+-import { createStore } from "solid-js/store"
++import { createStore, reconcile } from "solid-js/store"
++import type { SessionTranscriptInput } from "@opencode/plugin/tui/context"
+ import { useData } from "../../context/data"
+ import { SplitBorder } from "../../ui/border"
+ import { useSessionLinks } from "../../ui/session-link"
+@@ -24,14 +25,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
+ import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
+ import { PatchDiff } from "../../component/patch-diff"
+ import { useTheme, useThemes } from "../../context/theme"
+-import {
+-  BoxRenderable,
+-  ScrollBoxRenderable,
+-  addDefaultParsers,
+-  TextAttributes,
+-  RGBA,
+-  MouseEvent,
+-} from "@opentui/core"
++import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA, MouseEvent } from "@opentui/core"
+ import { Prompt, type PromptRef } from "../../component/prompt"
+ import {
+   mediaHashFromUri,
+@@ -99,7 +93,7 @@ import { nextThinkingMode, type ThinkingMode } from "../../context/thinking"
+ import { getScrollAcceleration } from "../../util/scroll"
+ import { collapseShellOutput, collapseToolOutput } from "../../util/collapse-tool-output"
+ import { Keymap, type KeymapCommand } from "../../context/keymap"
+-import { usePathFormatter } from "../../context/path-format"
++import { PathFormatProvider, usePathFormatter } from "../../context/path-format"
+ import { useLocation } from "../../context/location"
+ import { Slot } from "../../plugin/render"
+ import { usePlugin } from "../../plugin/context"
+@@ -107,6 +101,8 @@ import {
+   cacheReuseDrop,
+   completeGroupBoundary,
+   createSessionRows,
++  reduceSessionRows,
++  rowKey,
+   messageBoundaryIDs,
+   resolvePart,
+   sessionRowID,
+@@ -1283,7 +1279,9 @@ export function Session(props: {
+       },
+       run: () => {
+         const lastAssistantMessage = messagesBeforeRevert().findLast(
+-          (msg) => msg.type === "assistant" || (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
++          (msg) =>
++            msg.type === "assistant" ||
++            (msg.type === "compaction" && msg.status === "completed" && msg.summary.trim() !== ""),
+         )
+         if (!lastAssistantMessage) {
+           toast.show({ message: "No assistant messages found", variant: "error" })
+@@ -1589,9 +1587,7 @@ export function Session(props: {
+                   onMouseOut={() => setLatestHovered(false)}
+                   onMouseUp={toBottom}
+                 >
+-                  <text
+-                    fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
+-                  >
++                  <text fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}>
+                     Jump to latest ↓
+                   </text>
+                 </box>
+@@ -1637,12 +1633,7 @@ export function Session(props: {
+                     }}
+                   </Show>
+                 </Match>
+-                <Match
+-                  when={
+-                    session() &&
+-                    currentLocation.error?.location.directory === session()!.location.directory
+-                  }
+-                >
++                <Match when={session() && currentLocation.error?.location.directory === session()!.location.directory}>
+                   <SessionLocationMissing
+                     directory={session()!.location.directory}
+                     projectID={session()!.projectID}
+@@ -1674,6 +1665,169 @@ export function Session(props: {
+   )
+ }
+ 
++/** The same message and tool renderers as Session, without its composer, route effects, or mutations. */
++export function SessionTranscript(props: SessionTranscriptInput) {
++  return (
++    <Show when={props.sessionID} keyed>
++      {(_) => (
++        <Show when={props.messages !== undefined} fallback={<LiveTranscript {...props} />}>
++          <PreviewTranscript {...props} />
++        </Show>
++      )}
++    </Show>
++  )
++}
++
++function PreviewTranscript(props: SessionTranscriptInput) {
++  const config = useConfig()
++  const [rows, setRows] = createStore<SessionRow[]>([])
++  createEffect(() => {
++    const next = reduceSessionRows([...(props.messages ?? [])], new Set(), false, config.data.session?.verbosity)
++    setRows(
++      reconcile(
++        next.map((row) => ({ ...row, key: rowKey(row) })),
++        { key: "key" },
++      ),
++    )
++  })
++  return <TranscriptView {...props} rows={rows} messages={props.messages ?? []} />
++}
++
++function LiveTranscript(props: SessionTranscriptInput) {
++  const data = useData()
++  const client = useClient()
++  const [error, setError] = createSignal<string>()
++  const rows = createSessionRows(() => props.sessionID)
++  createEffect(() => {
++    if (client.connection.status() !== "connected") return
++    void data.session.sync(props.sessionID).catch((error) => setError(errorMessage(error)))
++  })
++  const more = () => {
++    if (!data.session.message.more(props.sessionID)) return
++    void data.session.message.loadMore(props.sessionID).catch((error) => setError(errorMessage(error)))
++  }
++  return (
++    <Show when={!error()} fallback={<text>{error()}</text>}>
++      <TranscriptView {...props} rows={rows} messages={data.session.message.list(props.sessionID)} more={more} />
++    </Show>
++  )
++}
++
++function TranscriptView(
++  props: SessionTranscriptInput & {
++    rows: SessionRow[]
++    messages: readonly SessionMessageInfo[]
++    more?: () => void
++  },
++) {
++  const data = useData()
++  const config = useConfig().data
++  const theme = useTheme()
++  const dimensions = useTerminalDimensions()
++  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>()
++  const [expanded, setExpanded] = createStore<Record<string, boolean>>({})
++  const anchors = createTimelineAnchors()
++  const indexes = createMemo(() => new Map(props.messages.map((message, index) => [message.id, index])))
++  const messages = createMemo(() => new Map(props.messages.map((message) => [message.id, message])))
++  const boundaries = createMemo(() => messageBoundaryIDs(props.rows, [...props.messages]))
++  const directory = () => props.directory ?? data.session.get(props.sessionID)?.location.directory
++  const move = (amount: number, unit: "viewport" | undefined = undefined) => {
++    scroll()?.scrollBy(amount, unit)
++    if ((scroll()?.scrollTop ?? 0) === 0 && amount < 0) props.more?.()
++  }
++  Keymap.createLayer(() => ({
++    enabled: () => props.focused === true,
++    commands: [
++      { bind: "up,k", title: "Scroll transcript up", run: () => move(-1) },
++      { bind: "down,j", title: "Scroll transcript down", run: () => move(1) },
++      { bind: "pageup", title: "Previous transcript page", run: () => move(-1, "viewport") },
++      { bind: "pagedown", title: "Next transcript page", run: () => move(1, "viewport") },
++      {
++        bind: "home",
++        title: "Transcript start",
++        run: () => {
++          scroll()?.scrollTo(0)
++          props.more?.()
++        },
++      },
++      {
++        bind: "end",
++        title: "Follow transcript",
++        run: () => {
++          scroll()?.scrollTo(Infinity)
++        },
++      },
++    ],
++  }))
++  return (
++    <context.Provider
++      value={{
++        sessionID: props.sessionID,
++        readonly: true,
++        messages: () => props.messages,
++        get width() {
++          return Math.max(1, props.width - 4)
++        },
++        terminal: {
++          get width() {
++            return props.width
++          },
++          get height() {
++            return dimensions().height
++          },
++        },
++        anchors,
++        groupExpanded: (id, kind) =>
++          expanded[id] ?? (config.session?.verbosity === "high" && (kind === "exploration" || kind === "instructions")),
++        setGroupExpanded: (id, value, anchor) => {
++          const viewport = scroll()
++          const release = anchor && viewport ? viewport.anchor(anchor) : undefined
++          setExpanded(id, value)
++          if (release) viewport!.afterLayout(release)
++        },
++        thinkingMode: () => config.session?.thinking ?? "hide",
++        markdownMode: () => config.session?.markdown ?? "rendered",
++        groupExploration: () => config.session?.grouping !== "none",
++        diffWrapMode: () => config.diffs?.wrap ?? "word",
++        models: () => data.location.model.list(directory() ? { directory: directory()! } : undefined) ?? [],
++        messageIndex: (id) => indexes().get(id),
++        legacyTurns: () => SessionTurn.legacy([...props.messages]),
++        config,
++        mutatePending: async () => false,
++        pendingDelivery: () => undefined,
++      }}
++    >
++      <PathFormatProvider directory={directory()}>
++        <scrollbox
++          ref={setScroll}
++          id={`transcript:${props.sessionID}`}
++          flexGrow={1}
++          minHeight={0}
++          paddingLeft={1}
++          paddingRight={1}
++          scrollX={false}
++          stickyScroll
++          stickyStart="bottom"
++          horizontalScrollbarOptions={{ visible: false }}
++          verticalScrollbarOptions={{
++            visible: true,
++            trackOptions: { foregroundColor: theme.border.base, backgroundColor: theme.background.base },
++          }}
++          onMouseScroll={(event) => {
++            if (event.scroll?.direction === "up" && (scroll()?.scrollTop ?? 0) === 0) props.more?.()
++          }}
++        >
++          <For each={props.rows}>
++            {(row, index) => (
++              <SessionRowView row={row} message={(id) => messages().get(id)} boundaryID={boundaries()[index()]} />
++            )}
++          </For>
++        </scrollbox>
++      </PathFormatProvider>
++    </context.Provider>
++  )
++}
++
+ type SessionRowViewProps = {
+   row: SessionRow
+   message: (messageID: string) => SessionMessageInfo | undefined
+@@ -2029,7 +2183,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
+         .find((model) => model.providerID === props.message.model.providerID && model.id === props.message.model.id)
+         ?.name ?? `${props.message.model.providerID}/${props.message.model.id}`,
+   )
+-  const messages = createMemo(() => data.session.message.list(ctx.sessionID))
++  const messages = createMemo(() => [...(ctx.messages?.() ?? data.session.message.list(ctx.sessionID))])
+   const turn = () => ({ index: ctx.messageIndex(props.message.id), legacy: ctx.legacyTurns() })
+   const duration = createMemo(() => SessionTurn.duration(messages(), props.message, turn()))
+   const tokensPerSecond = createMemo(() => SessionTurn.tokensPerSecond(messages(), props.message, turn()))
+@@ -2151,6 +2305,7 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
+         onMouseOver={() => childID() && setHover(true)}
+         onMouseOut={() => setHover(false)}
+         onMouseUp={() => {
++          if (ctx.readonly) return
+           if (renderer.getSelection()?.getSelectedText()) return
+           const id = childID()
+           if (id) navigate({ type: "session", sessionID: id })
+@@ -2404,6 +2559,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
+             setHover(false)
+           }}
+           onMouseUp={() => {
++            if (ctx.readonly) return
+             if (renderer.getSelection()?.getSelectedText()) return
+             if (delivery() === "steer") {
+               dialog.replace(() => (
+@@ -2940,9 +3096,7 @@ function BlockTool(props: BlockToolProps) {
+               <Show
+                 when={props.spinner}
+                 fallback={
+-                  <text
+-                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+-                  >
++                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
+                     {title()}
+                   </text>
+                 }
+@@ -3142,11 +3296,7 @@ function ShellDisplay(props: {
+           <Show
+             when={isRunning()}
+             fallback={
+-              <text
+-                fg={theme.text.base}
+-                wrapMode={expanded() ? "word" : "char"}
+-                maxHeight={expanded() ? undefined : 2}
+-              >
++              <text fg={theme.text.base} wrapMode={expanded() ? "word" : "char"} maxHeight={expanded() ? undefined : 2}>
+                 {limitedInput()}
+               </text>
+             }
+@@ -3247,7 +3397,9 @@ function Read(props: ToolProps) {
+         Read {pathFormatter.format(stringValue(props.input.path))}
+         <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
+           :{finiteNumber(props.input.offset) || 1}-
+-          {props.input.limit ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1 : ""}
++          {props.input.limit
++            ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1
++            : ""}
+         </Show>
+       </InlineTool>
+       <For each={loaded()}>
+@@ -3310,6 +3462,7 @@ function WebSearch(props: ToolProps) {
+ }
+ 
+ function Subagent(props: ToolProps) {
++  const ctx = use()
+   const { navigate } = useRoute()
+   const data = useData()
+   const sessionID = createMemo(
+@@ -3336,6 +3489,7 @@ function Subagent(props: ToolProps) {
+       pending="Delegating…"
+       part={props.part}
+       onClick={() => {
++        if (ctx.readonly) return
+         const id = sessionID()
+         if (id) navigate({ type: "session", sessionID: id })
+       }}
+diff --git a/packages/tui/src/routes/session/message-parts.tsx b/packages/tui/src/routes/session/message-parts.tsx
+index 6a844d7e9..40b223222 100644
+--- a/packages/tui/src/routes/session/message-parts.tsx
++++ b/packages/tui/src/routes/session/message-parts.tsx
+@@ -185,7 +185,7 @@ export function TextPart(props: {
+       <box paddingLeft={3} flexShrink={0}>
+         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
+         <markdown
+-          ref={useSessionLinks()}
++          ref={useSessionLinks({ readonly: ctx.readonly })}
+           syntaxStyle={syntax()}
+           renderNode={plugins.markdown()}
+           content={props.part.text.trim()}
+diff --git a/packages/tui/src/routes/session/render-context.tsx b/packages/tui/src/routes/session/render-context.tsx
+index 0fe106d5f..fd6ab9ad9 100644
+--- a/packages/tui/src/routes/session/render-context.tsx
++++ b/packages/tui/src/routes/session/render-context.tsx
+@@ -1,6 +1,6 @@
+ import { createContext, useContext } from "solid-js"
+ import type { Renderable } from "@opentui/core"
+-import type { ModelInfo } from "@opencode/client"
++import type { ModelInfo, SessionMessageInfo } from "@opencode/client"
+ import type { SessionInbox } from "@opencode/schema/session-inbox"
+ import type { useConfig } from "../../config"
+ import type { ThinkingMode } from "../../context/thinking"
+@@ -19,6 +19,9 @@ export const context = createContext<{
+    */
+   terminal: { width: number; height: number }
+   sessionID: string
++  /** Embedded transcripts must not mutate sessions or navigate the parent conversation. */
++  readonly?: boolean
++  messages?: () => readonly SessionMessageInfo[]
+   anchors: ReturnType<typeof createTimelineAnchors>
+   /** Saved disclosure, falling back to the verbosity default for the group kind. */
+   groupExpanded: (groupID: string, kind: GroupKind) => boolean
+diff --git a/packages/tui/src/routes/session/rows.ts b/packages/tui/src/routes/session/rows.ts
+index ed966402f..cca1d43d8 100644
+--- a/packages/tui/src/routes/session/rows.ts
++++ b/packages/tui/src/routes/session/rows.ts
+@@ -326,7 +326,7 @@ export function createSessionRows(
+   return rows
+ }
+ 
+-function rowKey(row: SessionRow) {
++export function rowKey(row: SessionRow) {
+   switch (row.type) {
+     case "group":
+       return groupID(row, 0)
+diff --git a/packages/tui/src/ui/session-link.ts b/packages/tui/src/ui/session-link.ts
+index 1a78c5bfe..0b3c73fd1 100644
+--- a/packages/tui/src/ui/session-link.ts
++++ b/packages/tui/src/ui/session-link.ts
+@@ -32,7 +32,7 @@ type Rendered = {
+  * opens them on click, like the web app. The current session, archived sessions and sessions
+  * that cannot be loaded stay plain IDs. Links re-render when a label changes.
+  */
+-export function useSessionLinks() {
++export function useSessionLinks(options?: { readonly?: boolean }) {
+   const data = useData()
+   const route = useRoute()
+   const dialog = useDialog()
+@@ -136,6 +136,7 @@ export function useSessionLinks() {
+     // oxlint-disable-next-line no-restricted-globals -- OpenTUI has no public option for the markdown chunk callback.
+     Reflect.set(renderable, "_linkifyMarkdownChunks", linkChunks)
+     renderable.onMouseUp = (event) => {
++      if (options?.readonly) return
+       const sessionID = clickedSession(renderer, event, rendered)
+       if (!sessionID) return
+       event.stopPropagation()
+diff --git a/packages/tui/test/fixture/plugin/transcript/tui.tsx b/packages/tui/test/fixture/plugin/transcript/tui.tsx
+new file mode 100644
+index 000000000..8994d9509
+--- /dev/null
++++ b/packages/tui/test/fixture/plugin/transcript/tui.tsx
+@@ -0,0 +1,74 @@
++import { Plugin } from "@opencode/plugin/tui"
++import type { SessionMessageInfo } from "@opencode/client"
++import { createSignal, Show } from "solid-js"
++
++export default Plugin.define({
++  id: "fixture.transcript",
++  setup(ctx) {
++    const [source, setSource] = createSignal("child")
++    const [text, setText] = createSignal("Fixture stream begins")
++    const [mounted, setMounted] = createSignal(true)
++    ctx.keymap.layer(() => ({
++      mode: "global",
++      commands: [
++        {
++          id: "fixture.transcript.open",
++          bind: "f6",
++          run: () => {
++            ctx.ui.panel.open("fixture.transcript")
++          },
++        },
++        {
++          id: "fixture.transcript.source",
++          bind: "f7",
++          run: () => setSource((value) => (value === "child" ? "fixture" : "child")),
++        },
++        {
++          id: "fixture.transcript.stream",
++          bind: "f8",
++          run: () => setText("Fixture stream updated without touching parent"),
++        },
++        { id: "fixture.transcript.mount", bind: "f9", run: () => setMounted((value) => !value) },
++      ],
++    }))
++    ctx.ui.slot({
++      append: "session.panel",
++      render: (panel) => (
++        <Show when={panel.name === "fixture.transcript"}>
++          <box height="100%" flexDirection="column">
++            <text>Native child transcript</text>
++            <Show when={mounted()}>
++              {ctx.ui.experimental.sessionTranscript({
++                get sessionID() {
++                  return source() === "child" ? "ses_child" : "ses_preview"
++                },
++                get width() {
++                  return panel.width
++                },
++                get focused() {
++                  return panel.focused
++                },
++                get messages(): SessionMessageInfo[] | undefined {
++                  return source() === "child"
++                    ? undefined
++                    : [
++                        { id: "msg_preview_user", type: "user", text: "Fixture prompt", time: { created: 1 } },
++                        {
++                          id: "msg_preview_answer",
++                          type: "assistant",
++                          agent: "build",
++                          model: { providerID: "provider", id: "first" },
++                          time: { created: 2 },
++                          content: [{ type: "text", text: text() }],
++                        },
++                      ]
++                },
++              })}
++            </Show>
++            <text>Read-only child</text>
++          </box>
++        </Show>
++      ),
++    })
++  },
++})
+diff --git a/packages/tui/test/session-transcript.test.tsx b/packages/tui/test/session-transcript.test.tsx
+new file mode 100644
+index 000000000..37d3267ac
+--- /dev/null
++++ b/packages/tui/test/session-transcript.test.tsx
+@@ -0,0 +1,126 @@
++import { expect, test } from "bun:test"
++import { MouseButton, TextareaRenderable } from "@opentui/core"
++import { createAppFixture } from "./fixture/app"
++import { copyPlugin } from "./fixture/fixture"
++import { agent, model, session } from "./fixture/local"
++import { directory, json } from "./fixture/tui-client"
++import { waitForHighlightedFrame } from "./fixture/frame"
++
++test("native child transcript preserves the parent, streams, and cannot submit or mutate messages", async () => {
++  await using plugin = await copyPlugin("transcript")
++  const parent = session(`ses_parent_${crypto.randomUUID()}`, { providerID: "provider", id: "first" })
++  const child = {
++    ...session("ses_child", parent.model),
++    parentID: parent.id,
++    location: { directory: "/tmp/child-checkout" },
++  }
++  const mutations: string[] = []
++  const reads: string[] = []
++  await using setup = await createAppFixture({
++    width: 160,
++    height: 40,
++    args: { sessionID: parent.id },
++    config: {
++      animations: false,
++      plugins: [plugin.directory],
++      session: { sidebar: "hide", verbosity: "high" },
++      experimental: { "session-transcript": true },
++    },
++    fetch: (url, request) => {
++      if (request.method !== "GET") mutations.push(url.pathname)
++      reads.push(url.pathname)
++      const location = { directory }
++      if (url.pathname === "/api/agent") return json({ location, data: [agent("build")] })
++      if (url.pathname === "/api/model") return json({ location, data: [model("first")] })
++      if (url.pathname === "/api/provider") return json({ location, data: [{ id: "provider", name: "Provider" }] })
++      if (url.pathname === `/api/session/${parent.id}`) return json({ data: parent })
++      if (url.pathname === "/api/session/ses_child") return json({ data: child })
++      if (url.pathname.endsWith("/inbox")) return json({ data: [] })
++      if (url.pathname === `/api/session/${parent.id}/message`)
++        return json({
++          data: [{ id: "msg_parent", type: "user", text: "Coordinator original prompt", time: { created: 1 } }],
++          cursor: {},
++        })
++      if (url.pathname === "/api/session/ses_child/message")
++        return json({
++          data: [
++            {
++              id: "msg_child_answer",
++              type: "assistant",
++              agent: "build",
++              model: parent.model,
++              time: { created: 2 },
++              content: [
++                { type: "text", text: "Child live response" },
++                {
++                  id: "tool_child",
++                  name: "shell",
++                  type: "tool",
++                  time: { created: 3, completed: 4 },
++                  state: {
++                    status: "completed",
++                    input: { command: "echo native-output" },
++                    content: [{ type: "text", text: "native-output" }],
++                  },
++                },
++              ],
++            },
++            { id: "msg_child_user", type: "user", text: "Child delegated prompt", time: { created: 1 } },
++          ],
++          cursor: {},
++        })
++    },
++  })
++  await setup.ready
++  await waitForHighlightedFrame(setup, (frame) => frame.includes("Coordinator original prompt"))
++  await setup.waitFor(() => setup.renderer.currentFocusedEditor instanceof TextareaRenderable)
++  const prompt = setup.renderer.currentFocusedEditor!
++  await setup.mockInput.typeText("parent draft")
++  setup.mockInput.pressKey("F6")
++  await waitForHighlightedFrame(
++    setup,
++    (frame) => frame.includes("Child live response") && frame.includes("native-output"),
++  )
++  const panel = setup.renderer.root.findDescendantById("session-panel")!
++  expect(panel.width).toBeLessThan(160)
++  expect(prompt.plainText).toBe("parent draft")
++  expect(setup.captureCharFrame()).toContain("Coordinator original prompt")
++  setup.events.emit({
++    id: "evt_child_stream",
++    created: 5,
++    type: "session.text.delta",
++    data: { sessionID: child.id, assistantMessageID: "msg_child_answer", ordinal: 0, delta: " STREAMED" },
++  })
++  await waitForHighlightedFrame(setup, (frame) => frame.includes("Child live response STREAMED"))
++
++  await setup.mockInput.typeText("should not be submitted")
++  setup.mockInput.pressEnter()
++  await setup.flush()
++  expect(prompt.plainText).toBe("parent draft")
++  const childPrompt = panel.findDescendantById("msg_child_user")!
++  await setup.mockMouse.click(childPrompt.x + 4, childPrompt.y + 1, MouseButton.LEFT)
++  await setup.flush()
++  expect(setup.captureCharFrame()).not.toContain("Revert")
++  expect(mutations.filter((pathname) => /prompt|revert|interrupt|permission.*reply/.test(pathname))).toEqual([])
++  setup.mockInput.pressKey("x", { ctrl: true })
++  setup.mockInput.pressArrow("left")
++  await setup.waitFor(() => setup.renderer.currentFocusedEditor === prompt)
++  await setup.mockInput.typeText(" still parent")
++  expect(prompt.plainText).toBe("parent draft still parent")
++  setup.mockInput.pressKey("x", { ctrl: true })
++  setup.mockInput.pressArrow("right")
++  await setup.waitFor(() => setup.renderer.currentFocusedEditor === null)
++
++  setup.mockInput.pressKey("F7")
++  await waitForHighlightedFrame(setup, (frame) => frame.includes("Fixture stream begins"))
++  expect(reads.some((pathname) => pathname.includes("ses_preview"))).toBe(false)
++  setup.mockInput.pressKey("F8")
++  await waitForHighlightedFrame(setup, (frame) => frame.includes("Fixture stream updated"))
++  expect(prompt.plainText).toBe("parent draft still parent")
++  setup.resize(70, 30)
++  await waitForHighlightedFrame(setup, (frame) => frame.includes("Fixture stream updated"))
++  expect(panel.width).toBe(70)
++  setup.mockInput.pressKey("F9")
++  await setup.waitForFrame((frame) => !frame.includes("Fixture stream updated"))
++  expect(mutations.filter((pathname) => /prompt|revert|interrupt/.test(pathname))).toEqual([])
++})
