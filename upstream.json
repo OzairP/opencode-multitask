@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/anomalyco/opencode.git",
+  "version": "2.3.2",
+  "commit": "c0ad18b402eb2827fc1ee71c171b1177b3fc02d1",
+  "bun": "1.4.4"
+}
