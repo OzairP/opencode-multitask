@@ -1,0 +1,88 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { OpenCode } from "@opencode/client"
+import { discover, headers } from "@opencode/client/service"
+import { loadWorkers } from "../src/workers"
+
+// Capture what actually reaches the provider, not just what the plugin tried to register.
+const home = await mkdtemp(path.join(os.tmpdir(), "ocm-service-"))
+const plugin = path.resolve(process.argv[2] ?? ".")
+const binary = Bun.which(process.argv[3] ?? "opencode")
+if (!binary) throw new Error("Missing OpenCode executable")
+const env = {
+  PATH: process.env.PATH, HOME: home, XDG_STATE_HOME: `${home}/state`, XDG_DATA_HOME: `${home}/data`,
+  XDG_CONFIG_HOME: `${home}/config`, XDG_CACHE_HOME: `${home}/cache`, OPENCODE_DISABLE_AUTOUPDATE: "true",
+}
+const requests: string[][] = []
+let delegated = false
+const provider = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  async fetch(request) {
+    const body = await request.json() as { tools?: { function: { name: string } }[] }
+    const tools = body.tools?.map(tool => tool.function.name) ?? []
+    requests.push(tools)
+    const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated
+    if (delegate) delegated = true
+    const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
+      function: { name: "subagent", arguments: JSON.stringify({ agent: "explore", description: "Fixture delegation", prompt: "Reply done" }) },
+    }] } : { role: "assistant", content: "done" }
+    const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
+      choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } })
+  },
+})
+function service(action: string) {
+  const result = Bun.spawnSync([binary!, "service", action], { cwd: home, env, timeout: 30000 })
+  assert.equal(result.exitCode, 0, result.stderr.toString())
+}
+try {
+  await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, JSON.stringify({
+    plugins: [plugin], model: "fixture/fixture", update: "disable",
+    providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
+      settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
+      models: { fixture: { name: "Fixture", capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } } },
+    } },
+  }))
+  service("start")
+  const endpoint = await discover({ file: `${env.XDG_STATE_HOME}/opencode/service.json` })
+  assert(endpoint, "Isolated service not found")
+  const client = OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) })
+  const location = { directory: home }
+  const { id: sessionID } = await client.session.create({ location, title: "Coordinator", model: { providerID: "fixture", id: "fixture" },
+    permissions: [{ action: "subagent", resource: "*", effect: "allow" }] })
+  const rpc = async (method: string, input = {}) => (await client.rpc.call({
+    location, rpcID: "opencode.multitask", method, input: { sessionID, ...input },
+  })).output
+  const deadline = Date.now() + 20000
+  for (;;) {
+    try { await rpc("get"); break } catch (error) {
+      if (Date.now() > deadline) throw error
+      await Bun.sleep(100)
+    }
+  }
+  assert.equal((await rpc("set", { enabled: true })).enabled, true)
+  const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
+  await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })
+  assert.equal((await loadWorkers(client, sessionID))[0]?.id, child.id)
+  assert.deepEqual((await rpc("stop", { workerID: child.id })).stopped, [child.id])
+  assert.equal((await client.session.inbox.list({ sessionID: child.id })).length, 0)
+  await client.session.prompt({ sessionID, text: "Reply done" })
+  const end = Date.now() + 15000
+  for (;;) {
+    const worker = (await client.session.list({ parentID: sessionID })).data.find(item => item.id !== child.id)
+    if (worker) {
+      assert.equal(worker.agent, "general", "Coordinator selection must override explore")
+      assert.equal(worker.model?.id, "fixture")
+      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, delegation, worker discovery and cancellation passed`)
+      break
+    }
+    assert(Date.now() + 100 < end, `Delegation failed; provider tools: ${JSON.stringify(requests)}`)
+    await Bun.sleep(100)
+  }
+} finally {
+  provider.stop(true)
+  if (await Bun.file(`${env.XDG_STATE_HOME}/opencode/service.json`).exists()) service("stop")
+  await rm(home, { recursive: true, force: true })
+}

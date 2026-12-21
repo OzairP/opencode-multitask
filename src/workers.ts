@@ -8,6 +8,7 @@ export type Worker = {
   modelLabel: string
   status: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "idle"
   depth: number
+  lastActivity: number
 }
 
 export async function loadWorkers(client: OpenCodeClient, sessionID: string): Promise<Worker[]> {
@@ -41,6 +42,7 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string): Pr
     return {
       id: session.id, parentID: session.parentID!, agent: session.agent ?? "subagent",
       title: session.title ?? "Untitled task", depth, status,
+      lastActivity: Math.max(session.time.busy ?? 0, session.time.idle ?? 0, session.time.updated),
       modelLabel: session.model ? `${session.model.providerID}/${session.model.id}${session.model.variant ? `#${session.model.variant}` : ""}` : "Model pending",
     }
   }))
@@ -48,6 +50,11 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string): Pr
 
 export function activeWorker(worker: Worker) {
   return worker.status === "running" || worker.status === "queued" || worker.status === "waiting"
+}
+
+export const rosterTTL = 5 * 60_000
+export function visibleWorkers(workers: readonly Worker[], now: number, selected?: string) {
+  return workers.filter((worker) => activeWorker(worker) || worker.id === selected || now - worker.lastActivity < rosterTTL)
 }
 
 export function affectsWorkers(event: OpenCodeEvent, sessionID: string, workers: readonly Worker[]) {

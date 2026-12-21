@@ -79,7 +79,7 @@ test("new workers use explicit selections and follow-ups preserve the existing w
   expect(await applySelection(state.context, coordinator, "ses_parent", input)).toMatchObject({ agent: "general", model: "test/chat" })
   state.sessions.set("ses_child", { id: "ses_child", parentID: "ses_parent", agent: "general", model: { providerID: "test", id: "chat" }, time: { created: 2, updated: 2 } })
   const followup = await applySelection(state.context, coordinator, "ses_parent", { ...input, sessionID: "ses_child" })
-  expect(followup).toMatchObject({ agent: "general", model: "test/chat", prompt: input.prompt })
+  expect(followup).toEqual({ agent: "general", sessionID: "ses_child", prompt: input.prompt, description: input.description })
   await expect(applySelection(state.context, coordinator, "ses_parent", { ...input, sessionID: "ses_other" })).rejects.toThrow("child")
 })
 
@@ -97,4 +97,12 @@ test("active descendants block exit and invalid selections preserve settings", a
   state.sessions.set("ses_child", { id: "ses_child", parentID: "ses_parent", time: { created: 2, updated: 4, busy: 3, idle: 4 } })
   state.pending.set("ses_child", [{}])
   await expect(coordinator.set({ sessionID: "ses_parent", enabled: false })).rejects.toThrow("pending")
+})
+
+test("the implicit default variant delegates without an unavailable #default override", async () => {
+  const state = fixture()
+  state.sessions.get("ses_parent")!.model = { providerID: "test", id: "chat", variant: "default" }
+  const coordinator = createCoordinator(state.context, state.client)
+  await coordinator.set({ sessionID: "ses_parent", enabled: true })
+  expect(await applySelection(state.context, coordinator, "ses_parent", { agent: "general", description: "Check", prompt: "Check" })).toMatchObject({ model: "test/chat" })
 })
