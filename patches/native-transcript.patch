@@ -1,8 +1,8 @@
 diff --git a/packages/plugin/src/tui/context.ts b/packages/plugin/src/tui/context.ts
-index fe641b39d..1b388a4b3 100644
+index b4f60ff24d1aeadd19b54ce64a7a3f849ec300b0..5c34734da0ce68eeef40d224e3504e4b85a88010 100644
 --- a/packages/plugin/src/tui/context.ts
 +++ b/packages/plugin/src/tui/context.ts
-@@ -488,6 +488,10 @@ export interface Keymap {
+@@ -493,6 +493,10 @@ export interface Keymap {
  }
  
  export interface UI {
@@ -13,9 +13,9 @@ index fe641b39d..1b388a4b3 100644
    readonly dialog: Dialog
    readonly toast: Toast
    readonly format: {
-@@ -541,6 +545,17 @@ export interface UI {
-   readonly slot: (claim: SlotClaim) => () => void
- }
+@@ -549,6 +553,17 @@ export interface UI {
+ /** Inline math's TeX, without delimiters, as one row of text; undefined shows the TeX as typed. */
+ export type InlineMathRenderer = (tex: string) => string | undefined
  
 +/** Experimental: may change without compatibility guarantees. No composer or session mutations are exposed. */
 +export interface SessionTranscriptInput {
@@ -33,7 +33,7 @@ index fe641b39d..1b388a4b3 100644
    readonly location: LocationRef | undefined
 diff --git a/packages/tui/README.md b/packages/tui/README.md
 new file mode 100644
-index 000000000..030663cad
+index 0000000000000000000000000000000000000000..030663cad6914c9f087544de5481b67bb7868cbd
 --- /dev/null
 +++ b/packages/tui/README.md
 @@ -0,0 +1,36 @@
@@ -74,10 +74,10 @@ index 000000000..030663cad
 +bun test --timeout 30000 test/session-transcript.test.tsx test/session-panel.test.tsx
 +```
 diff --git a/packages/tui/src/component/dialog-experiments.tsx b/packages/tui/src/component/dialog-experiments.tsx
-index 4000fa0c3..5caf79eea 100644
+index fe92fefcfd73b8eb593539950b69b3090389d3ae..766729650f4b9f6d515260145349cd8703f03928 100644
 --- a/packages/tui/src/component/dialog-experiments.tsx
 +++ b/packages/tui/src/component/dialog-experiments.tsx
-@@ -15,6 +15,11 @@ type Experiment = {
+@@ -25,6 +25,11 @@ type Experiment = {
  // experiment either graduates (delete the entry, make the behavior
  // unconditional) or dies (delete the entry and the branch it gated).
  export const experiments: Experiment[] = [
@@ -90,7 +90,7 @@ index 4000fa0c3..5caf79eea 100644
      id: "new-designs",
      title: "New designs",
 diff --git a/packages/tui/src/context/path-format.tsx b/packages/tui/src/context/path-format.tsx
-index 73d51c35f..bcad47708 100644
+index 73d51c35fcb78a4f40d2be821715cff2ef1aa412..bcad47708427da4cd4c6f45bf9267fffd4d9432d 100644
 --- a/packages/tui/src/context/path-format.tsx
 +++ b/packages/tui/src/context/path-format.tsx
 @@ -1,12 +1,21 @@
@@ -118,7 +118,7 @@ index 73d51c35f..bcad47708 100644
    }
  }
 diff --git a/packages/tui/src/plugin/api.tsx b/packages/tui/src/plugin/api.tsx
-index c79b86a37..8f17de462 100644
+index 4383e0b384e70391abd4e648554dcdadcb953ad9..f7153017c99768582289e30b5a827e339f7aca2e 100644
 --- a/packages/tui/src/plugin/api.tsx
 +++ b/packages/tui/src/plugin/api.tsx
 @@ -6,9 +6,11 @@ import {
@@ -133,7 +133,7 @@ index c79b86a37..8f17de462 100644
    untrack,
    type JSX,
    type ParentProps,
-@@ -46,6 +48,12 @@ import { useOptionalPanel } from "../context/panel"
+@@ -47,6 +49,12 @@ import { useOptionalPanel } from "../context/panel"
  import { useLocal } from "../context/local"
  import { errorMessage } from "../util/error"
  import { abbreviateHome } from "../util/path-format"
@@ -146,7 +146,7 @@ index c79b86a37..8f17de462 100644
  
  export type Dispose = () => Promise<void>
  
-@@ -96,6 +104,7 @@ export function usePluginHost() {
+@@ -103,6 +111,7 @@ export function usePluginHost() {
      sessionTabs: useSessionTabs(),
      panel: useOptionalPanel(),
      local: useLocal(),
@@ -154,7 +154,7 @@ index c79b86a37..8f17de462 100644
    }
  }
  
-@@ -220,6 +229,17 @@ export function createPluginContext(input: {
+@@ -232,6 +241,17 @@ export function createPluginContext(input: {
        memory: (key, options) => host.storage.memory(`plugin.${input.id}.${key}`, options),
      },
      ui: {
@@ -173,36 +173,18 @@ index c79b86a37..8f17de462 100644
        toast: toastApi,
        format: {
 diff --git a/packages/tui/src/routes/session/index.tsx b/packages/tui/src/routes/session/index.tsx
-index cd04436f4..770eb58db 100644
+index 8d1314677dde4e06e5fecade70085c16d8abd78c..c2c30e8c5413204897d8623150654686ac770b42 100644
 --- a/packages/tui/src/routes/session/index.tsx
 +++ b/packages/tui/src/routes/session/index.tsx
-@@ -16,7 +16,8 @@ import path from "node:path"
- import { EOL, tmpdir } from "node:os"
+@@ -17,6 +17,7 @@ import { EOL, tmpdir } from "node:os"
  import { mkdir, writeFile } from "node:fs/promises"
  import { useRoute, useRouteData } from "../../context/route"
--import { createStore } from "solid-js/store"
-+import { createStore, reconcile } from "solid-js/store"
+ import { createStore, reconcile } from "solid-js/store"
 +import type { SessionTranscriptInput } from "@opencode/plugin/tui/context"
  import { useData } from "../../context/data"
  import { SplitBorder } from "../../ui/border"
  import { useSessionLinks } from "../../ui/session-link"
-@@ -24,14 +25,7 @@ import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
- import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
- import { PatchDiff } from "../../component/patch-diff"
- import { useTheme, useThemes } from "../../context/theme"
--import {
--  BoxRenderable,
--  ScrollBoxRenderable,
--  addDefaultParsers,
--  TextAttributes,
--  RGBA,
--  MouseEvent,
--} from "@opentui/core"
-+import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA, MouseEvent } from "@opentui/core"
- import { Prompt, type PromptRef } from "../../component/prompt"
- import {
-   mediaHashFromUri,
-@@ -99,7 +93,7 @@ import { nextThinkingMode, type ThinkingMode } from "../../context/thinking"
+@@ -101,7 +102,7 @@ import { nextThinkingMode, type ThinkingMode } from "../../context/thinking"
  import { getScrollAcceleration } from "../../util/scroll"
  import { collapseShellOutput, collapseToolOutput } from "../../util/collapse-tool-output"
  import { Keymap, type KeymapCommand } from "../../context/keymap"
@@ -211,7 +193,7 @@ index cd04436f4..770eb58db 100644
  import { useLocation } from "../../context/location"
  import { Slot } from "../../plugin/render"
  import { usePlugin } from "../../plugin/context"
-@@ -107,6 +101,8 @@ import {
+@@ -109,6 +110,8 @@ import {
    cacheReuseDrop,
    completeGroupBoundary,
    createSessionRows,
@@ -220,7 +202,7 @@ index cd04436f4..770eb58db 100644
    messageBoundaryIDs,
    resolvePart,
    sessionRowID,
-@@ -1283,7 +1279,9 @@ export function Session(props: {
+@@ -1470,7 +1473,9 @@ export function Session(props: {
        },
        run: () => {
          const lastAssistantMessage = messagesBeforeRevert().findLast(
@@ -231,7 +213,7 @@ index cd04436f4..770eb58db 100644
          )
          if (!lastAssistantMessage) {
            toast.show({ message: "No assistant messages found", variant: "error" })
-@@ -1589,9 +1587,7 @@ export function Session(props: {
+@@ -1808,9 +1813,7 @@ export function Session(props: {
                    onMouseOut={() => setLatestHovered(false)}
                    onMouseUp={toBottom}
                  >
@@ -242,7 +224,7 @@ index cd04436f4..770eb58db 100644
                      Jump to latest ↓
                    </text>
                  </box>
-@@ -1637,12 +1633,7 @@ export function Session(props: {
+@@ -1856,12 +1859,7 @@ export function Session(props: {
                      }}
                    </Show>
                  </Match>
@@ -256,7 +238,7 @@ index cd04436f4..770eb58db 100644
                    <SessionLocationMissing
                      directory={session()!.location.directory}
                      projectID={session()!.projectID}
-@@ -1674,6 +1665,169 @@ export function Session(props: {
+@@ -1905,6 +1903,170 @@ export function Session(props: {
    )
  }
  
@@ -390,6 +372,7 @@ index cd04436f4..770eb58db 100644
 +        config,
 +        mutatePending: async () => false,
 +        pendingDelivery: () => undefined,
++        find: { pattern: () => undefined, current: () => undefined, counted: () => {}, located: () => {} },
 +      }}
 +    >
 +      <PathFormatProvider directory={directory()}>
@@ -426,7 +409,7 @@ index cd04436f4..770eb58db 100644
  type SessionRowViewProps = {
    row: SessionRow
    message: (messageID: string) => SessionMessageInfo | undefined
-@@ -2029,7 +2183,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
+@@ -2266,7 +2428,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
          .find((model) => model.providerID === props.message.model.providerID && model.id === props.message.model.id)
          ?.name ?? `${props.message.model.providerID}/${props.message.model.id}`,
    )
@@ -435,7 +418,7 @@ index cd04436f4..770eb58db 100644
    const turn = () => ({ index: ctx.messageIndex(props.message.id), legacy: ctx.legacyTurns() })
    const duration = createMemo(() => SessionTurn.duration(messages(), props.message, turn()))
    const tokensPerSecond = createMemo(() => SessionTurn.tokensPerSecond(messages(), props.message, turn()))
-@@ -2151,6 +2305,7 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
+@@ -2395,6 +2557,7 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
          onMouseOver={() => childID() && setHover(true)}
          onMouseOut={() => setHover(false)}
          onMouseUp={() => {
@@ -443,15 +426,19 @@ index cd04436f4..770eb58db 100644
            if (renderer.getSelection()?.getSelectedText()) return
            const id = childID()
            if (id) navigate({ type: "session", sessionID: id })
-@@ -2404,6 +2559,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
+@@ -2431,2 +2594,2 @@
+-  const links = useSessionLinks()
++  const links = useSessionLinks({ readonly: use().readonly })
+   const math = useInlineMath()
+@@ -2658,6 +2821,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
              setHover(false)
            }}
-           onMouseUp={() => {
+           onMouseUp={(event) => {
 +            if (ctx.readonly) return
              if (renderer.getSelection()?.getSelectedText()) return
-             if (delivery() === "steer") {
-               dialog.replace(() => (
-@@ -2940,9 +3096,7 @@ function BlockTool(props: BlockToolProps) {
+             // The app opens the clicked link.
+             if (clickedLink(renderer, event)) return
+@@ -3207,9 +3371,7 @@ function BlockTool(props: BlockToolProps) {
                <Show
                  when={props.spinner}
                  fallback={
@@ -462,7 +449,7 @@ index cd04436f4..770eb58db 100644
                      {title()}
                    </text>
                  }
-@@ -3142,11 +3296,7 @@ function ShellDisplay(props: {
+@@ -3409,11 +3571,7 @@ function ShellDisplay(props: {
            <Show
              when={isRunning()}
              fallback={
@@ -475,7 +462,7 @@ index cd04436f4..770eb58db 100644
                  {limitedInput()}
                </text>
              }
-@@ -3247,7 +3397,9 @@ function Read(props: ToolProps) {
+@@ -3514,7 +3672,9 @@ function Read(props: ToolProps) {
          Read {pathFormatter.format(stringValue(props.input.path))}
          <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
            :{finiteNumber(props.input.offset) || 1}-
@@ -486,15 +473,13 @@ index cd04436f4..770eb58db 100644
          </Show>
        </InlineTool>
        <For each={loaded()}>
-@@ -3310,6 +3462,7 @@ function WebSearch(props: ToolProps) {
- }
- 
+@@ -3579,4 +3739,5 @@
  function Subagent(props: ToolProps) {
 +  const ctx = use()
    const { navigate } = useRoute()
    const data = useData()
    const sessionID = createMemo(
-@@ -3336,6 +3489,7 @@ function Subagent(props: ToolProps) {
+@@ -3603,6 +3764,7 @@ function Subagent(props: ToolProps) {
        pending="Delegating…"
        part={props.part}
        onClick={() => {
@@ -503,20 +488,20 @@ index cd04436f4..770eb58db 100644
          if (id) navigate({ type: "session", sessionID: id })
        }}
 diff --git a/packages/tui/src/routes/session/message-parts.tsx b/packages/tui/src/routes/session/message-parts.tsx
-index 6a844d7e9..40b223222 100644
+index ee719429bb712cc62ba2c2d52a1a2cc41a8ed07f..9c09f5aa8bc2896bb83a7c1cbeca11b6b044eed1 100644
 --- a/packages/tui/src/routes/session/message-parts.tsx
 +++ b/packages/tui/src/routes/session/message-parts.tsx
-@@ -185,7 +185,7 @@ export function TextPart(props: {
-       <box paddingLeft={3} flexShrink={0}>
-         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
-         <markdown
--          ref={useSessionLinks()}
-+          ref={useSessionLinks({ readonly: ctx.readonly })}
-           syntaxStyle={syntax()}
-           renderNode={plugins.markdown()}
-           content={props.part.text.trim()}
+@@ -214,7 +214,7 @@ export function TextPart(props: {
+   const theme = useTheme()
+   const { currentSyntax: syntax } = useThemes()
+   const plugins = usePlugin()
+-  const links = useSessionLinks()
++  const links = useSessionLinks({ readonly: ctx.readonly })
+   const math = useInlineMath()
+   const find = useFindHighlight(() => ({
+     messageID: props.message.id,
 diff --git a/packages/tui/src/routes/session/render-context.tsx b/packages/tui/src/routes/session/render-context.tsx
-index 0fe106d5f..fd6ab9ad9 100644
+index 89e43576b26788d530b8cc919e88386f44e97bad..40b5cd401223a3da61fe3142025811a91e82003e 100644
 --- a/packages/tui/src/routes/session/render-context.tsx
 +++ b/packages/tui/src/routes/session/render-context.tsx
 @@ -1,6 +1,6 @@
@@ -527,8 +512,7 @@ index 0fe106d5f..fd6ab9ad9 100644
  import type { SessionInbox } from "@opencode/schema/session-inbox"
  import type { useConfig } from "../../config"
  import type { ThinkingMode } from "../../context/thinking"
-@@ -19,6 +19,9 @@ export const context = createContext<{
-    */
+@@ -22,4 +22,7 @@ export const context = createContext<{
    terminal: { width: number; height: number }
    sessionID: string
 +  /** Embedded transcripts must not mutate sessions or navigate the parent conversation. */
@@ -536,9 +520,8 @@ index 0fe106d5f..fd6ab9ad9 100644
 +  messages?: () => readonly SessionMessageInfo[]
    anchors: ReturnType<typeof createTimelineAnchors>
    /** Saved disclosure, falling back to the verbosity default for the group kind. */
-   groupExpanded: (groupID: string, kind: GroupKind) => boolean
 diff --git a/packages/tui/src/routes/session/rows.ts b/packages/tui/src/routes/session/rows.ts
-index ed966402f..cca1d43d8 100644
+index ed966402fc45b93b6a35f3820861449fcb13c8b2..cca1d43d8f15452d9a3e117f03c63d936acefa00 100644
 --- a/packages/tui/src/routes/session/rows.ts
 +++ b/packages/tui/src/routes/session/rows.ts
 @@ -326,7 +326,7 @@ export function createSessionRows(
@@ -551,10 +534,10 @@ index ed966402f..cca1d43d8 100644
      case "group":
        return groupID(row, 0)
 diff --git a/packages/tui/src/ui/session-link.ts b/packages/tui/src/ui/session-link.ts
-index 1a78c5bfe..0b3c73fd1 100644
+index 289a86635704695a2e60293adb85a8b91a752efe..9a0c480cba0ed8d4640a23c47eea88dcf416fe69 100644
 --- a/packages/tui/src/ui/session-link.ts
 +++ b/packages/tui/src/ui/session-link.ts
-@@ -32,7 +32,7 @@ type Rendered = {
+@@ -13,7 +13,7 @@ import { plainClick } from "./link"
   * opens them on click, like the web app. The current session, archived sessions and sessions
   * that cannot be loaded stay plain IDs. Links re-render when a label changes.
   */
@@ -563,17 +546,18 @@ index 1a78c5bfe..0b3c73fd1 100644
    const data = useData()
    const route = useRoute()
    const dialog = useDialog()
-@@ -136,6 +136,7 @@ export function useSessionLinks() {
-     // oxlint-disable-next-line no-restricted-globals -- OpenTUI has no public option for the markdown chunk callback.
-     Reflect.set(renderable, "_linkifyMarkdownChunks", linkChunks)
+@@ -81,7 +81,7 @@ export function useSessionLinks() {
+     renderable.inlineHook = linkSpans
+     renderable.inlineHookFilter = ["ses_"]
      renderable.onMouseUp = (event) => {
-+      if (options?.readonly) return
-       const sessionID = clickedSession(renderer, event, rendered)
+-      if (!plainClick(renderer, event)) return
++      if (options?.readonly || !plainClick(renderer, event)) return
+       const sessionID = renderable.targetAt(event.x, event.y)
        if (!sessionID) return
        event.stopPropagation()
 diff --git a/packages/tui/test/fixture/plugin/transcript/tui.tsx b/packages/tui/test/fixture/plugin/transcript/tui.tsx
 new file mode 100644
-index 000000000..8994d9509
+index 0000000000000000000000000000000000000000..8994d950905f3c1a5a0dd4d9244cde8004333df0
 --- /dev/null
 +++ b/packages/tui/test/fixture/plugin/transcript/tui.tsx
 @@ -0,0 +1,74 @@
@@ -653,7 +637,7 @@ index 000000000..8994d9509
 +})
 diff --git a/packages/tui/test/session-transcript.test.tsx b/packages/tui/test/session-transcript.test.tsx
 new file mode 100644
-index 000000000..37d3267ac
+index 0000000000000000000000000000000000000000..37d3267ac104ba5df80edd657650e3327000d614
 --- /dev/null
 +++ b/packages/tui/test/session-transcript.test.tsx
 @@ -0,0 +1,126 @@

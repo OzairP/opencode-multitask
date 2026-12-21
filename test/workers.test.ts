@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeClient, OpenCodeEvent, SessionInfo } from "@opencode/client"
-import { affectsWorkers, loadWorkers, traceEntries, type Worker } from "../src/workers"
+import { affectsWorkers, loadWorkers, rosterTTL, visibleWorkers, traceEntries, type Worker } from "../src/workers"
 
 test("worker snapshots recover completed work, queued inputs, and descendant jobs", async () => {
   const sessions = [
@@ -27,6 +27,8 @@ test("worker snapshots recover completed work, queued inputs, and descendant job
     ["ses_failed", "failed"], ["ses_cancelled", "cancelled"], ["ses_waiting", "waiting"],
   ])
   expect(workers.find((worker) => worker.id === "ses_nested")?.depth).toBe(1)
+  expect(visibleWorkers(workers, 4 + rosterTTL)).toHaveLength(6)
+  expect(visibleWorkers(workers, 5 + rosterTTL, "ses_done").map((worker) => worker.id)).toEqual(["ses_done", "ses_nested", "ses_queued", "ses_waiting"])
 })
 
 test("worker question events refresh status without reacting to another conversation", () => {

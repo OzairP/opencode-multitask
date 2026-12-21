@@ -5,8 +5,9 @@ import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { nativeTranscript } from "./native"
+import { modelKey, rankedModels, recordPick, type ModelHistory } from "./model-picker"
 import { defaults, Multitask, type Settings, type SettingsChange } from "./rpc"
-import { activeWorker, affectsWorkers, loadWorkers, traceEntries, type Worker } from "./workers"
+import { activeWorker, affectsWorkers, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
 
 const panelName = "opencode-multitask.trace"
 const spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -19,6 +20,7 @@ export default Plugin.define({
     const [workers, setWorkers] = createStore<Record<string, Worker[]>>({})
     const [selected, setSelected] = createSignal("")
     const [frame, setFrame] = createSignal(0)
+    const [now, setNow] = createSignal(Date.now())
     const [error, setError] = createSignal("")
     const currentID = () => {
       const route = context.ui.router.current()
@@ -82,21 +84,23 @@ export default Plugin.define({
     async function pickModel() {
       const id = currentID()
       if (!id) return
-      await context.data.location.model.sync(location(id))
-      const models = (context.data.location.model.list(location(id)) ?? []).filter((model) => model.enabled && (!model.type || model.type === "chat") && model.capabilities.tools)
+      const [history, updateHistory] = context.storage.store<ModelHistory>("worker-model-picks", { initial: {} })
+      const catalog = await context.client.model.list({ location: location(id), types: ["chat"] })
+      const models = rankedModels(catalog.data, history)
       const options = [
         { title: "Inherit parent", value: "inherit", description: "Use the coordinator model and variant" },
-        ...models.map((model) => ({ title: model.name, value: `${model.providerID}/${model.id}`, description: model.providerID })),
+        ...models.map((model) => ({ title: model.name, value: modelKey(model), description: model.providerID })),
       ]
-      const value = await context.ui.dialog.select({ title: "Model for new workers", current: settings[id]?.model ?? defaults.model, options })
+      const value = await context.ui.dialog.select({ title: "Model for new workers", current: (settings[id]?.model ?? defaults.model).split("#")[0], options })
       if (!value) return
-      const model = models.find((model) => `${model.providerID}/${model.id}` === value)
-      if (!model?.variants.length) { await change({ sessionID: id, model: value }); return }
-      const variant = await context.ui.dialog.select({ title: "Worker model variant", options: [
+      const model = models.find((model) => modelKey(model) === value)
+      const selection = model?.variants.length ? await context.ui.dialog.select({ title: "Worker model variant", options: [
         { title: "Default", value: value },
         ...model.variants.map((variant) => ({ title: variant.id, value: `${value}#${variant.id}` })),
-      ] })
-      if (variant) await change({ sessionID: id, model: variant })
+      ] }) : value
+      if (!selection) return
+      await change({ sessionID: id, model: selection })
+      if (model) await updateHistory((draft) => recordPick(draft, value))
     }
     async function pickWorker() {
       const id = currentID()
@@ -137,6 +141,7 @@ export default Plugin.define({
       const id = currentID()
       if (id && workers[id]?.some(activeWorker)) setFrame((value) => value + 1)
     }, 120)
+    const rosterClock = setInterval(() => setNow(Date.now()), 5_000)
 
     context.keymap.layer(() => ({ mode: "global", enabled: () => Boolean(currentID()), commands: [
       { id: "multitask.toggle", title: "Toggle multitask mode", group: "Multitask", palette: true,
@@ -152,7 +157,7 @@ export default Plugin.define({
     ] }))
     const tray = context.ui.slot({ append: "session.composer.top", render: (props) => (
       <Show when={settings[props.sessionID]?.enabled}>
-        <WorkerRows context={context} settings={settings[props.sessionID]} workers={workers[props.sessionID] ?? []} frame={frame()}
+        <WorkerRows context={context} settings={settings[props.sessionID]} workers={visibleWorkers(workers[props.sessionID] ?? [], now(), context.ui.panel.current()?.name === panelName ? selected() : undefined)} frame={frame()}
           selected={context.ui.panel.current()?.name === panelName ? selected() : undefined} error={error()}
           choose={choose} agent={() => void pickAgent().catch(reportError)} model={() => void pickModel().catch(reportError)} />
       </Show>
@@ -164,7 +169,7 @@ export default Plugin.define({
         )}</Show>
       </Show>
     ) })
-    return () => { disposed = true; clearInterval(timer); stop(); stopSettings(); tray(); panel() }
+    return () => { disposed = true; clearInterval(timer); clearInterval(rosterClock); stop(); stopSettings(); tray(); panel() }
   },
 })
 
@@ -215,19 +220,21 @@ export function WorkerTrace(props: { context: Context; panel: PanelInput; worker
     </box>
     <text fg={theme.text.base} flexShrink={0}>{props.worker.title}</text>
     <text fg={theme.text.muted} flexShrink={0} marginBottom={1}>{props.worker.modelLabel} · {props.worker.status} · read-only{native ? " · native renderer" : ""}</text>
-    <Show when={native} fallback={<PlainTrace {...props} />}>{(render) => render()({
-      get sessionID() { return props.worker.id }, get width() { return props.panel.width - 3 }, get focused() { return props.panel.focused },
-    })}</Show>
+    <Show when={props.worker.id} keyed>{(id) => <PagedTrace {...props} id={id} native={native} />}</Show>
     <text fg={theme.text.faint} flexShrink={0} marginTop={1}>Read-only · talk to the coordinator on the left</text>
   </box>
 }
 
-function PlainTrace(props: { context: Context; panel: PanelInput; worker: Worker }) {
-  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>()
+function PagedTrace(props: { context: Context; panel: PanelInput; id: string; native: ReturnType<typeof nativeTranscript> }) {
   const [messages, setMessages] = createSignal<SessionMessageInfo[]>([])
   const [error, setError] = createSignal("")
+  const [pages, setPages] = createSignal<(string | undefined)[]>([undefined])
+  const [olderCursor, setOlderCursor] = createSignal<string>()
+  const older = () => { const cursor = olderCursor(); if (cursor) setPages((pages) => [...pages, cursor]) }
+  const newer = () => { if (pages().length > 1) setPages((pages) => pages.slice(0, -1)) }
   createEffect(() => {
-    const id = props.worker.id
+    const id = props.id
+    const cursor = pages().at(-1)
     const controller = new AbortController()
     let loading = false
     let dirty = false
@@ -238,25 +245,38 @@ function PlainTrace(props: { context: Context; panel: PanelInput; worker: Worker
       try {
         do {
           dirty = false
-          const all: SessionMessageInfo[] = []
-          let cursor: string | undefined
-          do {
-            const page = await props.context.client.message.list({ sessionID: id, order: "asc", limit: 100, cursor }, { signal: controller.signal })
-            all.push(...page.data)
-            cursor = page.cursor.next ?? undefined
-          } while (cursor)
-          if (!controller.signal.aborted) { setMessages(all); setError("") }
+          const page = await props.context.client.message.list({ sessionID: id, order: "desc", limit: 40, cursor }, { signal: controller.signal })
+          if (!controller.signal.aborted) { setMessages(page.data.toReversed()); setOlderCursor(page.cursor.next ?? undefined); setError("") }
         } while (dirty && !controller.signal.aborted)
       } catch (error) { if (!controller.signal.aborted) setError(errorText(error)) }
       finally { loading = false }
     }
     setMessages([])
+    setOlderCursor(undefined)
     void refresh()
     const stop = props.context.data.listen(({ details }) => {
-      if (details.type === "server.connected" || ("sessionID" in details.data && details.data.sessionID === id)) void refresh()
+      if (details.type === "server.connected" || (!cursor && "sessionID" in details.data && details.data.sessionID === id)) void refresh()
     })
     onCleanup(() => { controller.abort(); stop() })
   })
+  props.context.keymap.layer(() => ({ enabled: () => props.panel.focused, commands: [
+    { bind: "[", title: "Older messages", run: older }, { bind: "]", title: "Newer messages", run: newer },
+  ] }))
+  return <>
+    <Show when={olderCursor() || pages().length > 1}><box flexDirection="row" gap={2} flexShrink={0}>
+      <Show when={olderCursor()}><text fg={props.context.theme.text.muted} onMouseUp={older}>[ older</text></Show>
+      <Show when={pages().length > 1}><text fg={props.context.theme.text.muted} onMouseUp={newer}>] newer</text>
+        <text fg={props.context.theme.text.muted} onMouseUp={() => setPages([undefined])}>Latest</text></Show>
+    </box></Show>
+    <Show when={error()}><text fg={props.context.theme.text.feedback.error.base}>{error()}</text></Show>
+    <Show when={props.native} fallback={<PlainTrace {...props} messages={messages()} />}>{(render) => render()({
+      sessionID: props.id, get messages() { return messages() }, get width() { return props.panel.width - 3 }, get focused() { return props.panel.focused },
+    })}</Show>
+  </>
+}
+
+function PlainTrace(props: { context: Context; panel: PanelInput; messages: SessionMessageInfo[] }) {
+  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>()
   props.context.keymap.layer(() => ({ enabled: () => props.panel.focused, commands: [
     { bind: "up,k", title: "Scroll trace up", run: () => { scroll()?.scrollBy(-1) } },
     { bind: "down,j", title: "Scroll trace down", run: () => { scroll()?.scrollBy(1) } },
@@ -266,9 +286,8 @@ function PlainTrace(props: { context: Context; panel: PanelInput; worker: Worker
     { bind: "end", title: "Follow trace", run: () => { scroll()?.scrollTo(Infinity) } },
   ] }))
   return <>
-    <Show when={error()}><text fg={props.context.theme.text.feedback.error.base}>{error()}</text></Show>
     <scrollbox ref={setScroll} flexGrow={1} minHeight={0} scrollX={false} stickyScroll stickyStart="bottom" horizontalScrollbarOptions={{ visible: false }}>
-      <For each={traceEntries(messages())}>{(entry) => <box flexDirection="column" marginBottom={1}>
+      <For each={traceEntries(props.messages)}>{(entry) => <box flexDirection="column" marginBottom={1}>
         <text fg={props.context.theme.text.muted}>{entry.label}</text>
         <text fg={props.context.theme.text.base}>{entry.text}</text>
       </box>}</For>

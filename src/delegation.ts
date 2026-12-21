@@ -23,12 +23,17 @@ export async function applySelection(
   const parent = await context.session.get({ sessionID })
   const child = input.sessionID ? await context.session.get({ sessionID: input.sessionID }) : undefined
   if (child && child.parentID !== sessionID) throw new Error("The target session is not a child of this coordinator.")
+  if (input.sessionID && !child) throw new Error("Worker session not found.")
   const agent = child?.agent ?? settings.agent
-  const selected = child ? child.model : settings.model === "inherit" ? parent.model : undefined
+  // Native continuation preserves the current model without a switch, even mid-run.
+  if (child) {
+    const { model: _, ...followup } = input
+    return { ...followup, agent }
+  }
+  const selected = settings.model === "inherit" ? parent.model : undefined
   const model = selected
     ? `${selected.providerID}/${selected.id}${selected.variant === undefined ? "" : `#${selected.variant}`}`
-    : child || settings.model === "inherit" ? undefined : settings.model
+    : settings.model === "inherit" ? undefined : settings.model
   if (!model) throw new Error("Select a coordinator model before you delegate a worker.")
-  await coordinator.validate({ ...settings, agent, model }, sessionID)
-  return { ...input, agent, model }
+  return { ...input, agent, model: await coordinator.validate({ ...settings, agent, model }, sessionID, Boolean(selected)) }
 }

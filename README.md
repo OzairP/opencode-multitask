@@ -1,6 +1,6 @@
 # OpenCode Multitask
 
-Live multitask coordination for OpenCode 2.3.2. The coordinator stays on the left. Real workers appear above its composer.
+Live multitask coordination for OpenCode 2.x. The coordinator stays on the left. Real workers appear above its composer.
 
 ```text
 multitask   general ▾   Inherit parent ▾
@@ -13,12 +13,12 @@ multitask   general ▾   Inherit parent ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.1.0-darwin-arm64.tar.gz
-./opencode-multitask-0.1.0-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.3.0-darwin-arm64.tar.gz
+./opencode-multitask-0.3.0-darwin-arm64/install.sh
 ocm
 ```
 
-Use `darwin-x64` on Intel Macs when a verified Intel release is available. OpenCode 2.3.2 must already be installed.
+Use `darwin-x64` on Intel Macs when a verified Intel release is available. Install OpenCode 2.3.2 or a later stable 2.x release. Patch and minor updates do not require reinstalling `ocm`.
 
 The bundle includes its runtimes. Node, npm, Bun, and development checkouts are not required.
 
@@ -33,13 +33,21 @@ Run `/multitask`, then send your task through the main composer. The coordinator
 
 - `/multitask` or `/mt` enables or disables mode for this conversation.
 - `/mt-agent` selects the agent for new workers.
-- `/mt-model` selects the model and optional variant for new workers.
+- `/mt-model` selects a model and optional variant from OpenCode’s current chat catalog. “Inherit parent” stays first, followed by your frequent and recent worker picks across sessions, then unpicked models newest first.
 - `/mt-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
 - `/mt-stop` selects a worker to stop. You can also ask the coordinator to stop one.
 
 The selected agent and model are explicit choices. **Inherit parent** uses the coordinator's model and variant at delegation time. Existing workers keep their settings when you send follow-ups.
 
-Send worker follow-ups through the main composer. OpenCode delivers native worker reports into the coordinator's context. The plugin does not duplicate those reports.
+### Follow up with a worker
+
+Send the follow-up through the main composer. For example: “Ask the worker checking the terminal layout to test a narrow window too.” The coordinator can send that instruction to the same worker while it runs or resume its session after it finishes.
+
+### Read batch progress
+
+Each worker report wakes the coordinator. **1/3 workers still working** means the coordinator delegated to three distinct workers in this batch and is waiting for one more report. A follow-up to a worker in the same batch keeps the total at three.
+
+The coordinator can act on a partial result or end its turn and wait for the next report. At **0/3**, all three workers have reported. The plugin asks the coordinator to summarize their results, including any failures or cancellations. The next delegation starts a new batch.
 
 Mode starts off in each conversation. Settings persist across TUI restarts. Reconnect restores worker rows from server records. Exit waits until workers have no active or pending work.
 
@@ -49,11 +57,13 @@ The pane opens only when you select a worker. It shows the actual prompts, assis
 
 The pane is read-only. Use **Ctrl+X, Right** to focus it and **Ctrl+X, Left** to return to the coordinator. Scroll with the mouse or **↑/↓**, **J/K**, **Page Up/Down**, **Home/End**. Press **Escape** to close it or **F** to expand it. Narrow terminals use fullscreen.
 
-Rows distinguish queued, running, waiting, done, failed, cancelled, and idle workers. Native permission and question dialogs appear in the coordinator view.
+Rows distinguish queued, running, waiting, done, failed, cancelled, and idle workers. Inactive rows drop off the composer after five minutes. A worker with pending work or an open trace stays visible. Use `/mt-trace` to reopen an older worker; sending it another task brings its row back. Native permission and question dialogs appear in the coordinator view.
+
+Both transcript views open the latest 40 messages. With the pane focused, press `[` for the previous 40 messages or `]` for the next 40. Click **Latest** to return to live output.
 
 ## Native renderer
 
-`ocm` enables OpenCode's native transcript renderer automatically. Its pane header includes **native renderer**.
+`ocm --version` shows the bundled renderer's OpenCode version. When the running service matches, `ocm` enables that renderer automatically. Otherwise it uses the installed `opencode` with the same service. The panel uses the host transcript API when available and displays **native renderer** in its header. Without that API it shows a live text and JSON transcript.
 
 The launcher preserves your current directory and inline CLI preferences. It connects to the existing managed service and uses your credentials and session history.
 
@@ -66,7 +76,7 @@ The development launcher remains available for work on the host extension:
 
 That development command requires the companion checkout. The installed `ocm` command is independent of both source repositories.
 
-Regular `opencode` uses a plain live transcript fallback. Both clients use real workers. The fallback shows stored message content as text and JSON.
+Running regular `opencode` also loads the registered plugin. Both clients use real workers.
 
 ## Installation
 
@@ -104,7 +114,6 @@ Mode applies per conversation across all projects where the plugin loads. The se
 - The coordinator decides which tasks can run in parallel.
 - The local background service provides job and inbox reads omitted from the server plugin SDK. Standalone servers are not supported.
 - Stop cancels pending inputs and interrupts native session execution. Detached background jobs follow OpenCode's own lifecycle.
-- Native and plain transcripts currently mount all loaded rows. Very long histories can use more memory.
 
 Disable multitask mode before uninstalling the server plugin so it removes its instruction entry.
 
@@ -114,7 +123,7 @@ To remove the installed bundle, remove its plugin entry from the global configur
 
 ```sh
 bun install
-bun test
+bun run test
 bun run typecheck
 ```
 
@@ -124,4 +133,4 @@ Use the official `typescript` package. The previous `@typescript/typescript6` al
 
 The approved design and commit sequence are in `docs/plans/2026-11-18-live-multitask-design.md`.
 
-See `docs/releasing.md` for reproducible macOS builds and release verification.
+See [release verification](docs/releasing.md) and the [upstream feature comparison](docs/upstream.md) before upgrading.

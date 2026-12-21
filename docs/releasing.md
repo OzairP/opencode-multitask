@@ -27,6 +27,14 @@ Verify each architecture on matching hardware before release.
 
 ## Update OpenCode
 
+`.github/workflows/upstream.yml` checks the latest stable tag daily, on manual dispatch and on pull requests. It runs the current plugin against 2.3.2 and latest before testing the candidate patch, SDK, packaged plugin and native panel. A failed step shows the incompatible API, patch hunk or test in Actions. A new passing tag gets an upgrade PR from the default branch. Enable **Allow GitHub Actions to create and approve pull requests** under repository Actions settings for automatic PR creation. The workflow never approves or merges PRs.
+
+Review [what OpenCode can replace](upstream.md) on each upgrade. Add evidence and deletion candidates to the log. Keep the minimum supported service independent of the native build pin.
+
+After `bun run package`, run `bun script/verify-installed.ts` to install into a temporary home and exercise the plugin with the installed OpenCode binary. To test multiple versions, pass the extracted bundle directory followed by absolute OpenCode executable paths. Each check starts its own managed service and uses a loopback model fixture. It verifies the stop tool reaches the provider, runs native delegation, checks the selected agent and inherited model, and cancels a queued input. No provider credentials are needed.
+
+Manual upgrade:
+
 1. Update the version and commit in `upstream.json`.
 2. Refresh the native transcript patch against that commit.
 3. Update plugin dependencies to the matching release.

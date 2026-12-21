@@ -1,0 +1,108 @@
+name: OpenCode compatibility
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: upstream-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      changed: ${{ steps.release.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - id: release
+        name: Resolve latest stable OpenCode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/anomalyco/opencode/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ ]] || { echo "Review unsupported release $tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          pinned=v$(jq -r .version upstream.json)
+          echo "[Compare $pinned to $tag](https://github.com/anomalyco/opencode/compare/$pinned...$tag) · [Feature retirement checklist]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/upstream.md)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$tag" != "$pinned" ]]; then echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Test current plugin against minimum and latest services
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run test
+          for version in v2.3.2 "$TAG"; do
+            dir="$RUNNER_TEMP/$version"
+            gh release download "$version" -R anomalyco/opencode -p "opencode-darwin-$(uname -m).zip" -D "$dir"
+            unzip -oq "$dir"/*.zip -d "$dir"
+            bun script/verify-service.ts . "$dir/opencode"
+          done
+      - name: Check native patch and stage matching SDK versions
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git clone -q --branch "$TAG" --depth 1 https://github.com/anomalyco/opencode.git .cache/candidate
+          git -C .cache/candidate apply --check "$PWD/patches/native-transcript.patch"
+          bun script/update-upstream.ts .cache/candidate
+          test "v$(jq -r .version upstream.json)" = "$TAG"
+          mv .cache/candidate ".cache/opencode-$(jq -r .commit upstream.json)"
+          bun install
+          bun run typecheck
+          bun run test
+      - name: Package and exercise installed plugin on both services
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          bun run package
+          bun script/verify-installed.ts "dist/opencode-multitask-$(jq -r .version package.json)-darwin-$(uname -m)" "$RUNNER_TEMP/v2.3.2/opencode" "$RUNNER_TEMP/$TAG/opencode"
+      - name: Verify native panel and transcript behavior
+        run: |
+          cd ".cache/opencode-$(jq -r .commit upstream.json)/packages/tui"
+          bun typecheck
+          bun test --timeout 30000 test/session-transcript.test.tsx test/session-panel.test.tsx
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && steps.release.outputs.changed == 'true'
+        with:
+          name: upgrade
+          path: |
+            package.json
+            upstream.json
+            bun.lock
+  propose:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && needs.verify.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade
+      - name: Propose verified upgrade
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="upgrade-opencode-$TAG"
+          if [[ -n $(gh pr list --head "$branch" --json number --jq '.[].number') ]]; then exit 0; fi
+          git switch -c "$branch"
+          git add package.json upstream.json bun.lock
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "chore: update OpenCode to $TAG"
+          if ! git ls-remote --exit-code --heads origin "$branch"; then git push origin "$branch"; fi
+          gh pr create --head "$branch" --title "chore: update OpenCode to $TAG" --body "[Release](https://github.com/anomalyco/opencode/releases/tag/$TAG) · [Checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+
+          - [ ] Compare the release with [plugin features]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/upstream.md). Record replacements, remaining gaps and code removed.
+          - [ ] Bump the bundle version before publishing."

@@ -1,4 +1,4 @@
-import { bundleRoot, launch } from "./launcher"
+import { bundleRoot, launch, supportedVersions } from "./launcher"
 import pkg from "../package.json"
 import upstream from "../upstream.json"
 import { installBundle } from "./install"
@@ -10,7 +10,7 @@ try {
     console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nRun ocm from any project, then use /multitask.`)
     if (!result.onPath) console.log(`Add this directory to PATH: ${result.command.slice(0, result.command.lastIndexOf("/"))}`)
   } else if (args.includes("--version") || args.includes("-v")) {
-    console.log(`ocm ${pkg.version} (OpenCode ${upstream.version}, native transcripts)`)
+    console.log(`ocm ${pkg.version} (native transcripts for OpenCode ${upstream.version}; installed CLI otherwise)`)
   } else if (args.includes("--help") || args.includes("-h")) {
     console.log(`OpenCode Multitask — native worker transcripts
 
@@ -24,7 +24,7 @@ Usage: ocm [directory] [options]
 
 Use /multitask in the TUI to enable coordination.
 The client shares your existing OpenCode service and configuration.
-Requires OpenCode ${upstream.version}.`)
+Requires OpenCode ${supportedVersions}.`)
   } else {
     process.exitCode = await launch(args, bundleRoot())
   }
