@@ -70,6 +70,13 @@ export default Plugin.define({
       if (!next.enabled && context.ui.panel.current()?.name === panelName) context.ui.panel.close()
       notify(next.enabled ? "Multitask on. Send your task to the coordinator." : "Multitask off.")
     }
+    async function toggleSubcoordinators() {
+      const id = currentID()
+      if (!id) return
+      await refresh(id)
+      const next = await change({ sessionID: id, subcoordinators: !settings[id].subcoordinators })
+      notify(next.subcoordinators ? "Subcoordinators on: one lead, up to three workers." : "Subcoordinators off. Existing work continues.")
+    }
     async function pickAgent() {
       const id = currentID()
       if (!id) return
@@ -147,6 +154,8 @@ export default Plugin.define({
     context.keymap.layer(() => ({ mode: "global", enabled: () => Boolean(currentID()), commands: [
       { id: "multitask.toggle", title: "Toggle multitask mode", group: "Multitask", palette: true,
         slash: { name: "multitask", aliases: ["mt"] }, run: () => toggle().catch(reportError) },
+      { id: "multitask.subcoordinators", title: "Toggle subcoordinators", group: "Multitask", palette: true,
+        slash: { name: "mt-subcoordinators" }, run: () => toggleSubcoordinators().catch(reportError) },
       { id: "multitask.trace", title: "View worker trace", group: "Multitask", palette: true,
         bind: "<leader>v", slash: { name: "mt-trace" }, run: () => pickWorker().catch(reportError) },
       { id: "multitask.agent", title: "Choose worker agent", group: "Multitask", palette: true,
@@ -186,6 +195,7 @@ export function WorkerRows(props: {
   return <box flexDirection="column" paddingLeft={1} paddingRight={1} marginBottom={1}>
     <box flexDirection="row" columnGap={1} flexWrap="wrap">
       <text fg={theme.text.muted}>multitask</text>
+      <Show when={props.settings.subcoordinators}><text fg={theme.text.muted}>subcoordinators on</text></Show>
       <text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾</text>
       <text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "auto" ? "Agent chooses" : props.settings.model === "inherit" ? "Inherit parent" : props.settings.model} ▾</text>
     </box>

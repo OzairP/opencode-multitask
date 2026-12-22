@@ -7,6 +7,8 @@ import { modelKey, workerModel } from "./model-picker"
 
 const decode = Schema.decodeUnknownSync(Settings)
 export const instructionKey = "opencode-multitask"
+export const lead = "mt-subcoordinator"
+export const leafLimit = 3
 
 export function createCoordinator(context: Plugin.Context, client?: OpenCodeClient) {
   async function api() {
@@ -24,7 +26,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     return stored === undefined ? defaults : decode(stored)
   }
 
-  async function children(sessionID: string): Promise<SessionInfo[]> {
+  async function direct(sessionID: string): Promise<SessionInfo[]> {
     const pages: SessionInfo[] = []
     let cursor: string | undefined
     do {
@@ -32,8 +34,39 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
       pages.push(...page.data)
       cursor = page.cursor.next ?? undefined
     } while (cursor)
+    return pages
+  }
+
+  async function children(sessionID: string): Promise<SessionInfo[]> {
+    const pages = await direct(sessionID)
     const nested = await Promise.all(pages.map((child) => children(child.id)))
     return [...pages, ...nested.flat()]
+  }
+
+  async function effective(sessionID: string, agent: string) {
+    if (agent !== lead) return get(sessionID)
+    const session = await context.session.get({ sessionID })
+    if (!session.parentID) return defaults
+    const parent = await get(session.parentID)
+    return parent.enabled && parent.subcoordinators ? { ...parent, subcoordinators: false } : defaults
+  }
+
+  // Count calls before session creation so parallel tool calls cannot all claim the last slot.
+  const pending = new Map<string, Set<string>>()
+  async function reserve(sessionID: string, callID: string, nested: boolean) {
+    const limit = nested ? leafLimit : 1
+    const calls = pending.get(sessionID) ?? new Set<string>()
+    if (calls.size >= limit) throw new Error("Delegation limit reached. Reuse an existing sessionID.")
+    calls.add(callID)
+    pending.set(sessionID, calls)
+    try {
+      const existing = (await direct(sessionID)).filter(child => nested || child.agent === lead)
+      if (existing.length + calls.size > limit) throw new Error(`Delegation limit reached. Reuse ${existing.map(child => child.id).join(", ")}.`)
+    } catch (error) { release(sessionID, callID); throw error }
+  }
+  function release(sessionID: string, callID: string) {
+    const calls = pending.get(sessionID)
+    if (calls?.delete(callID) && !calls.size) pending.delete(sessionID)
   }
 
   async function validate(settings: Settings, sessionID: string, inherited = false) {
@@ -42,7 +75,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
       context.agent.list({ location: session.location }),
       context.model.list({ location: session.location, types: ["chat"] }),
     ])
-    if (!agents.data.some((agent) => agent.id === settings.agent && agent.mode !== "primary" && !agent.hidden))
+    if (settings.agent === lead || !agents.data.some((agent) => agent.id === settings.agent && agent.mode !== "primary" && !agent.hidden))
       throw new Error(`Choose an available subagent. ${settings.agent} cannot run as a worker.`)
     if (settings.model === "inherit" || settings.model === "auto") return settings.model
     const [name, variant, extra] = settings.model.split("#")
@@ -60,8 +93,19 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const current = await get(input.sessionID)
     const next = {
       enabled: input.enabled ?? current.enabled,
+      subcoordinators: (input.enabled ?? current.enabled) && (input.subcoordinators ?? current.subcoordinators ?? false),
       agent: input.agent ?? current.agent,
       model: input.model ?? current.model,
+    }
+    if (input.subcoordinators && !next.enabled) throw new Error("Enable /multitask first.")
+    if (next.subcoordinators) {
+      const session = await context.session.get({ sessionID: input.sessionID })
+      if (session.parentID) throw new Error("Only a root coordinator can enable subcoordinators.")
+      if (!["general", "explore"].includes(next.agent)) throw new Error("Choose general or explore in /mt-agent first.")
+      const entries = await (await api()).config.get({ location: session.location })
+      const config = entries.findLast(entry => entry.type === "document" && entry.info.experimental !== undefined)
+      if (config?.type !== "document" || (config.info.experimental?.subagent_depth ?? 1) < 2)
+        throw new Error('Set "experimental": { "subagent_depth": 2 } in project opencode.json first.')
     }
     if (current.enabled && !next.enabled) {
       const connection = await api()
@@ -98,7 +142,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     return { stopped: targets }
   }
 
-  return { get, set, children, validate, api, stop }
+  return { get, set, effective, reserve, release, children, validate, api, stop }
 }
 
 export function coordinatorInstruction(settings: Settings) {
@@ -106,6 +150,7 @@ export function coordinatorInstruction(settings: Settings) {
     "The user enabled multitask mode and authorizes parallel delegation for this conversation.",
     "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies.",
+    ...(settings.subcoordinators ? [`You may assign one independent workstream to a subcoordinator using subagent with agent="${lead}". It can delegate to ${leafLimit} workers. Reuse its sessionID. Use ordinary workers for other tasks.`] : []),
     settings.model === "auto"
       ? `Use worker agent ${settings.agent}. The user authorizes you to choose any available tool-capable chat model and variant independently for each new worker. Honor specific user requests.`
       : `The plugin applies worker agent ${settings.agent} and model ${settings.model} to new workers.`,

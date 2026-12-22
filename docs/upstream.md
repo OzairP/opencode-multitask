@@ -16,6 +16,8 @@ Use the upstream implementation when it covers the contract. If the minimum supp
 
 ## Review log
 
+- **0.5.0 · subcoordinators.** OpenCode already enforces `experimental.subagent_depth` and delivers reports to the immediate parent. Check for native per-conversation delegation grants and per-parent child limits before extending `src/coordinator.ts`. Retire the hidden lead profile and reservation logic when native controls cover concurrent launches, follow-ups and revocation without granting ordinary workers delegation rights.
+
 - **0.4.0 · per-worker model choice.** Check whether upstream `subagent.model` allows coordinator discretion and exposes a live shortlist with exact IDs and variants. When both land, delete the session-specific model description rewrite and `frontierModels`. Verify with a provider whose release timestamps are zero, a different child model, explicit pins and follow-ups.
 
 - **2026-12-21 · 2.3.2 → 2.4.6 → 2.6.6.** Native workers, model/agent arguments and completion notifications already exist. Keep only selection policy and batch accounting around them. The 2.6.6 prompt model API controls the parent; the plugin still needs independent worker selection. Server plugins still lack the full inbox/job reads, and stock TUI types lack embedded transcripts. Keep the patch optional at runtime. The 2.4.6 tool registry requires JSON Schema conversion as well as validation; use Effect's two adapters for tool input. Replaced the executable-swapping installer check with real isolated service checks.

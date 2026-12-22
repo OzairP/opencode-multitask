@@ -16,22 +16,22 @@ const env = {
   XDG_CONFIG_HOME: `${home}/config`, XDG_CACHE_HOME: `${home}/cache`, OPENCODE_DISABLE_AUTOUPDATE: "true",
 }
 const requests: string[][] = []
-let delegated = false
+const delegated = new Set<string>()
 let advertised = false
 const provider = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
-    const body = await request.json() as { tools?: { function: { name: string; description: string } }[] }
+    const body = await request.json() as { model: string; tools?: { function: { name: string; description: string } }[] }
     const tools = body.tools?.map(tool => tool.function.name) ?? []
     requests.push(tools)
-    const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated
+    const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
     if (delegate) {
-      delegated = true
+      delegated.add(body.model)
       const tool = body.tools?.find(t => t.function.name === "subagent")
       advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")
     }
     const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
-      function: { name: "subagent", arguments: JSON.stringify({ agent: "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
+      function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
     }] } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
       choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
@@ -44,7 +44,7 @@ function service(action: string) {
 }
 try {
   await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, JSON.stringify({
-    plugins: [plugin], model: "fixture/fixture", update: "disable",
+    plugins: [plugin], model: "fixture/fixture", update: "disable", experimental: { subagent_depth: 2 },
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
       models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
@@ -68,6 +68,8 @@ try {
     }
   }
   assert.equal((await rpc("set", { enabled: true })).enabled, true)
+  assert.equal((await rpc("get")).subcoordinators, false)
+  assert.equal((await rpc("set", { subcoordinators: true })).subcoordinators, true)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
   await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })
   assert.equal((await loadWorkers(client, sessionID))[0]?.id, child.id)
@@ -76,12 +78,15 @@ try {
   await client.session.prompt({ sessionID, text: "Reply done" })
   const end = Date.now() + 15000
   for (;;) {
-    const worker = (await client.session.list({ parentID: sessionID })).data.find(item => item.id !== child.id)
+    const lead = (await client.session.list({ parentID: sessionID })).data.find(item => item.agent === "mt-subcoordinator")
+    const worker = lead && (await client.session.list({ parentID: lead.id })).data[0]
     if (worker) {
       assert.equal(worker.agent, "general", "Coordinator selection must override explore")
       assert(advertised, "Provider must see the frontier model ID and permission to choose it")
       assert.equal(worker.model?.id, "gpt-99")
-      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, delegation, worker discovery and cancellation passed`)
+      assert.equal(lead.model?.id, "gpt-99")
+      assert.equal((await loadWorkers(client, sessionID)).find(row => row.id === worker.id)?.depth, 1)
+      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, nested delegation, worker discovery and cancellation passed`)
       break
     }
     assert(Date.now() + 100 < end, `Delegation failed; provider tools: ${JSON.stringify(requests)}`)

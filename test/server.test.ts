@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { createCoordinator } from "../src/coordinator"
+import { createCoordinator, lead } from "../src/coordinator"
 import { applySelection } from "../src/delegation"
 import { frontierModels, modelKey } from "../src/model-picker"
 import type { ModelInfo } from "@opencode/client"
@@ -7,7 +7,7 @@ import type { Plugin } from "@opencode/plugin"
 import type { OpenCodeClient } from "@opencode/client"
 import type { SessionInfo } from "@opencode/client"
 
-function fixture() {
+function fixture(depth = 1) {
   const values = new Map<string, unknown>()
   const instructions = new Map<string, string>()
   const sessions = new Map<string, Pick<SessionInfo, "id" | "parentID" | "time" | "model" | "agent">>([
@@ -31,6 +31,7 @@ function fixture() {
   const interrupted: string[] = []
   const cancelled: string[] = []
   const client = {
+    config: { get: async () => [{ type: "document", info: { experimental: { subagent_depth: depth } } }] },
     experimental: { job: { list: async () => [] } },
     session: {
       active: async () => Object.fromEntries([...sessions.values()].filter((session) => (session.time.busy ?? 0) > (session.time.idle ?? 0)).map((session) => [session.id, {}])),
@@ -43,6 +44,41 @@ function fixture() {
   } as unknown as OpenCodeClient
   return { context, client, values, instructions, sessions, pending, interrupted, cancelled }
 }
+
+test("subcoordination requires host depth and root opt-in, and stops delegating immediately on opt-out", async () => {
+  const initial = fixture()
+  await expect(createCoordinator(initial.context, initial.client).set({ sessionID: "ses_parent", enabled: true, subcoordinators: true })).rejects.toThrow("subagent_depth")
+  const state = fixture(2)
+  const coordinator = createCoordinator(state.context, state.client)
+  const request = { agent: lead, description: "Team", prompt: "Delegate", model: "test/chat" }
+  const root = { sessionID: "ses_parent", enabled: true }
+  await coordinator.set(root)
+  await expect(applySelection(state.context, coordinator, root.sessionID, request)).rejects.toThrow("mt-subcoordinators")
+  await coordinator.set({ ...root, subcoordinators: true })
+  expect(await applySelection(state.context, coordinator, root.sessionID, request)).toMatchObject({ agent: lead })
+  state.sessions.set("ses_lead", { id: "ses_lead", parentID: root.sessionID, agent: lead, time: { created: 1, updated: 1 } })
+  await expect(coordinator.set({ sessionID: "ses_lead", enabled: true, subcoordinators: true })).rejects.toThrow("root")
+  await expect(applySelection(state.context, coordinator, "ses_lead", request, lead)).rejects.toThrow("mt-subcoordinators")
+  const worker = { ...request, agent: "general" }
+  expect(await applySelection(state.context, coordinator, "ses_lead", worker, lead)).toMatchObject(worker)
+  await coordinator.set({ ...root, subcoordinators: false })
+  await expect(applySelection(state.context, coordinator, "ses_lead", worker, lead)).rejects.toThrow("disabled")
+  await coordinator.set({ ...root, subcoordinators: true })
+  await coordinator.set({ sessionID: root.sessionID, enabled: false })
+  expect((await coordinator.set(root)).subcoordinators).toBe(false)
+})
+
+test("parallel reservations respect existing children and release failed calls", async () => {
+  const state = fixture(2)
+  const coordinator = createCoordinator(state.context, state.client)
+  const attempts = await Promise.allSettled(["a", "b"].map(id => coordinator.reserve("ses_parent", id, false)))
+  expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1)
+  coordinator.release("ses_parent", "a")
+  await coordinator.reserve("ses_parent", "retry", false)
+  state.sessions.set("ses_worker", { id: "ses_worker", parentID: "ses_lead", time: { created: 1, updated: 1 } })
+  const workers = await Promise.allSettled(["a", "b", "c", "d"].map(id => coordinator.reserve("ses_lead", id, true)))
+  expect(workers.filter(result => result.status === "fulfilled")).toHaveLength(2)
+})
 
 test("mode persists per session and removes its coordinator instructions on exit", async () => {
   const state = fixture()

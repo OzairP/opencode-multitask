@@ -13,8 +13,8 @@ multitask   general ▾   Agent chooses ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.4.0-darwin-arm64.tar.gz
-./opencode-multitask-0.4.0-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.5.0-darwin-arm64.tar.gz
+./opencode-multitask-0.5.0-darwin-arm64/install.sh
 ocm
 ```
 
@@ -40,6 +40,23 @@ Run `/multitask`, then send your task through the main composer. The coordinator
 **Agent chooses** is the default for new conversations. The coordinator sees a live shortlist of frontier model IDs and variants and can choose any enabled, tool-capable chat model per task. The shortlist groups common families by version, not benchmark scores. If the coordinator omits the model, the worker inherits the parent model and variant.
 
 **Inherit parent** forces inheritance. A pinned model overrides the coordinator’s choice. Existing conversations retain their setting; switch with `/mt-model`. Follow-ups preserve the original worker’s model.
+
+### Opt into a subcoordinator
+
+Nesting is off by default. To allow one extra level in a project, merge this into its `opencode.json`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "experimental": { "subagent_depth": 2 }
+}
+```
+
+This raises OpenCode’s project-wide depth ceiling. The plugin separately requires `/multitask` and then `/mt-subcoordinators` in the root conversation. Choose `general` or `explore` in `/mt-agent`. The composer shows **subcoordinators on**. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
+
+The root may create one `mt-subcoordinator` alongside ordinary workers. That lead can create up to three worker sessions total, including completed sessions. It cannot create another lead. Follow-ups reuse the same slots. The lead follows `/mt-model` and `/mt-agent` for new workers. These limits apply to this team's native `subagent` calls, not ordinary root workers or total model spend.
+
+Run `/mt-subcoordinators` again to prevent further delegation. Existing work continues. Use `/mt-stop` on the lead to interrupt its subtree. Turning multitask off clears the opt-in.
 
 ### Follow up with a worker
 

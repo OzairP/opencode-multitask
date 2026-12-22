@@ -2,6 +2,7 @@ import { Rpc } from "@opencode/plugin/rpc"
 import { Schema } from "effect"
 
 export const Settings = Schema.Struct({
+  subcoordinators: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.Boolean,
   agent: Schema.String,
   model: Schema.String,
@@ -9,6 +10,7 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type
 
 export const SettingsChange = Schema.Struct({
+  subcoordinators: Schema.optionalKey(Schema.Boolean),
   sessionID: Schema.String,
   enabled: Schema.optionalKey(Schema.Boolean),
   agent: Schema.optionalKey(Schema.String),

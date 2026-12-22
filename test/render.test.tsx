@@ -65,7 +65,7 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
     client: {
       rpc: () => ({
         get: async () => { state.reads++; return state.settings },
-        set: async (input: { enabled: boolean }) => { state.settings = { ...state.settings, enabled: input.enabled }; return state.settings },
+        set: async (input: Partial<typeof defaults>) => { state.settings = { ...state.settings, ...input }; return state.settings },
         events: { on: () => () => {} },
       }),
       session: { list: async () => ({ data: [], cursor: {} }), active: async () => ({}) },
@@ -87,6 +87,11 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
     await commands.find((command) => command.slash?.name === "multitask")!.run()
     expect(state.settings.enabled).toBe(true)
     expect(notices.at(-1)).toContain("Multitask on")
+    const nested = commands.find(command => command.slash?.name === "mt-subcoordinators")!
+    await nested.run()
+    expect(state.settings.subcoordinators).toBe(true)
+    await nested.run()
+    expect(state.settings.subcoordinators).toBe(false)
     const reads = state.reads
     listeners[0]({ details: { type: "server.connected", data: {} } } as Parameters<typeof listeners[0]>[0])
     await Promise.resolve()
