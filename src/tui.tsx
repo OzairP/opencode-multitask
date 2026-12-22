@@ -75,7 +75,7 @@ export default Plugin.define({
       if (!id) return
       await refresh(id)
       const next = await change({ sessionID: id, subcoordinators: !settings[id].subcoordinators })
-      notify(next.subcoordinators ? "Subcoordinators on: one lead, up to three workers." : "Subcoordinators off. Existing work continues.")
+      notify(next.subcoordinators ? "Subcoordinators on: up to 3 leads, 3 workers each." : "Subcoordinators off. Existing work continues.")
     }
     async function pickAgent() {
       const id = currentID()

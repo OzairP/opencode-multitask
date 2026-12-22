@@ -8,6 +8,7 @@ import { modelKey, workerModel } from "./model-picker"
 const decode = Schema.decodeUnknownSync(Settings)
 export const instructionKey = "opencode-multitask"
 export const lead = "mt-subcoordinator"
+const leadLimit = 3
 export const leafLimit = 3
 
 export function createCoordinator(context: Plugin.Context, client?: OpenCodeClient) {
@@ -54,7 +55,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
   // Count calls before session creation so parallel tool calls cannot all claim the last slot.
   const pending = new Map<string, Set<string>>()
   async function reserve(sessionID: string, callID: string, nested: boolean) {
-    const limit = nested ? leafLimit : 1
+    const limit = nested ? leafLimit : leadLimit
     const calls = pending.get(sessionID) ?? new Set<string>()
     if (calls.size >= limit) throw new Error("Delegation limit reached. Reuse an existing sessionID.")
     calls.add(callID)
@@ -150,7 +151,7 @@ export function coordinatorInstruction(settings: Settings) {
     "The user enabled multitask mode and authorizes parallel delegation for this conversation.",
     "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies.",
-    ...(settings.subcoordinators ? [`You may assign one independent workstream to a subcoordinator using subagent with agent="${lead}". It can delegate to ${leafLimit} workers. Reuse its sessionID. Use ordinary workers for other tasks.`] : []),
+    ...(settings.subcoordinators ? [`You may assign independent workstreams to up to ${leadLimit} subcoordinators total using subagent with agent="${lead}". Each can delegate to ${leafLimit} workers. Reuse their sessionIDs for follow-ups. Use ordinary workers for other tasks.`] : []),
     settings.model === "auto"
       ? `Use worker agent ${settings.agent}. The user authorizes you to choose any available tool-capable chat model and variant independently for each new worker. Honor specific user requests.`
       : `The plugin applies worker agent ${settings.agent} and model ${settings.model} to new workers.`,

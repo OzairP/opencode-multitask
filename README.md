@@ -13,8 +13,8 @@ multitask   general ▾   Agent chooses ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.5.0-darwin-arm64.tar.gz
-./opencode-multitask-0.5.0-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.5.1-darwin-arm64.tar.gz
+./opencode-multitask-0.5.1-darwin-arm64/install.sh
 ocm
 ```
 
@@ -54,7 +54,7 @@ Nesting is off by default. To allow one extra level in a project, merge this int
 
 This raises OpenCode’s project-wide depth ceiling. The plugin separately requires `/multitask` and then `/mt-subcoordinators` in the root conversation. Choose `general` or `explore` in `/mt-agent`. The composer shows **subcoordinators on**. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
 
-The root may create one `mt-subcoordinator` alongside ordinary workers. That lead can create up to three worker sessions total, including completed sessions. It cannot create another lead. Follow-ups reuse the same slots. The lead follows `/mt-model` and `/mt-agent` for new workers. These limits apply to this team's native `subagent` calls, not ordinary root workers or total model spend.
+The root may create up to three `mt-subcoordinator` sessions alongside ordinary workers. Each lead can create up to three workers, for nine nested workers total. Completed sessions count toward both limits. Leads cannot create other leads. Follow-ups reuse the same slots. Each lead follows `/mt-model` and `/mt-agent` for new workers. These limits apply to this team's native `subagent` calls, not ordinary root workers or total model spend.
 
 Run `/mt-subcoordinators` again to prevent further delegation. Existing work continues. Use `/mt-stop` on the lead to interrupt its subtree. Turning multitask off clears the opt-in.
 
