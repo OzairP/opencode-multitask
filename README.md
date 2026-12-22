@@ -13,8 +13,8 @@ multitask   general ▾   Agent chooses ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.5.1-darwin-arm64.tar.gz
-./opencode-multitask-0.5.1-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.6.0-darwin-arm64.tar.gz
+./opencode-multitask-0.6.0-darwin-arm64/install.sh
 ocm
 ```
 
@@ -29,7 +29,7 @@ ocm ~/code/project   # Open another project
 ocm -s SESSION_ID    # Resume a specific session
 ```
 
-Run `/multitask`, then send your task through the main composer. The coordinator can delegate independent tasks through OpenCode's native subagent tool.
+Press **Shift+Tab** to cycle **Build → Multitask → Plan** on the new-session screen or in a conversation. Select Multitask and send your task. OpenCode commits the selection when you submit the prompt. The coordinator can delegate from the first message.
 
 - `/multitask` or `/mt` enables or disables mode for this conversation.
 - `/mt-agent` selects the agent for new workers.
@@ -52,7 +52,7 @@ Nesting is off by default. To allow one extra level in a project, merge this int
 }
 ```
 
-This raises OpenCode’s project-wide depth ceiling. The plugin separately requires `/multitask` and then `/mt-subcoordinators` in the root conversation. Choose `general` or `explore` in `/mt-agent`. The composer shows **subcoordinators on**. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
+This raises OpenCode’s project-wide depth ceiling. In a Multitask conversation, run `/mt-subcoordinators` to opt in. Choose `general` or `explore` in `/mt-agent`. The composer shows **subcoordinators on**. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
 
 The root may create up to three `mt-subcoordinator` sessions alongside ordinary workers. Each lead can create up to three workers, for nine nested workers total. Completed sessions count toward both limits. Leads cannot create other leads. Follow-ups reuse the same slots. Each lead follows `/mt-model` and `/mt-agent` for new workers. These limits apply to this team's native `subagent` calls, not ordinary root workers or total model spend.
 
@@ -68,7 +68,7 @@ Each worker report wakes the coordinator. **1/3 workers still working** means th
 
 The coordinator can act on a partial result or end its turn and wait for the next report. At **0/3**, all three workers have reported. The plugin asks the coordinator to summarize their results, including any failures or cancellations. The next delegation starts a new batch.
 
-Mode starts off in each conversation. Settings persist across TUI restarts. Reconnect restores worker rows from server records. Exit waits until workers have no active or pending work.
+OpenCode remembers the session agent. Reconnect restores worker rows from server records. `/mt` checks for pending work before exiting. Switching agents with Shift+Tab does not cancel running workers.
 
 ## Worker view
 
@@ -134,7 +134,7 @@ Mode applies per conversation across all projects where the plugin loads. The se
 - The local background service provides job and inbox reads omitted from the server plugin SDK. Standalone servers are not supported.
 - Stop cancels pending inputs and interrupts native session execution. Detached background jobs follow OpenCode's own lifecycle.
 
-Disable multitask mode before uninstalling the server plugin so it removes its instruction entry.
+Select Build before uninstalling the plugin from a Multitask session.
 
 To remove the installed bundle, remove its plugin entry from the global configuration. Then remove `~/.local/bin/ocm` and `~/.local/share/opencode-multitask`.
 

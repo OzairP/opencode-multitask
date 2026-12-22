@@ -46,6 +46,7 @@ export default Plugin.define({
           if (disposed) return
           setSettings(id, next)
           setWorkers(id, list)
+          if (!next.enabled && currentID() === id && context.ui.panel.current()?.name === panelName) context.ui.panel.close()
           if (currentID() === id) setError("")
         } while (dirty.has(id) && !disposed)
       })().finally(() => refreshes.delete(id))
@@ -67,7 +68,6 @@ export default Plugin.define({
       if (!id) return
       await refresh(id)
       const next = await change({ sessionID: id, enabled: !settings[id].enabled })
-      if (!next.enabled && context.ui.panel.current()?.name === panelName) context.ui.panel.close()
       notify(next.enabled ? "Multitask on. Send your task to the coordinator." : "Multitask off.")
     }
     async function toggleSubcoordinators() {
@@ -138,6 +138,7 @@ export default Plugin.define({
       const id = currentID()
       if (!id) return
       if (event.type === "server.connected" || event.type === "plugin.updated") { refreshCurrent(); return }
+      if (event.type === "session.agent.selected" && event.data.sessionID === id) { refreshCurrent(); return }
       if (!settings[id]?.enabled) return
       if (affectsWorkers(event, id, workers[id] ?? [])) refreshCurrent()
     })

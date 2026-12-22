@@ -6,7 +6,7 @@ import { defaults, Settings, type SettingsChange } from "./rpc"
 import { modelKey, workerModel } from "./model-picker"
 
 const decode = Schema.decodeUnknownSync(Settings)
-export const instructionKey = "opencode-multitask"
+export const primary = "multitask"
 export const lead = "mt-subcoordinator"
 const leadLimit = 3
 export const leafLimit = 3
@@ -22,9 +22,17 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     if (info.pid !== process.pid) throw new Error("Multitask must connect to the service that loaded this plugin.")
     return connection
   }
-  const get = async (sessionID: string): Promise<Settings> => {
+  const get = async (sessionID: string, agent?: string): Promise<Settings> => {
     const stored = await context.storage.get(`session:${sessionID}`)
-    return stored === undefined ? defaults : decode(stored)
+    const settings = stored === undefined ? defaults : decode(stored)
+    const enabled = (agent || (await context.session.get({ sessionID })).agent) === primary
+    // Older bundles persisted coordinator instructions even when a different agent was selected.
+    if (settings.enabled) await context.session.instructions.entry.remove({ sessionID, key: "opencode-multitask" })
+    if (settings.enabled || (!enabled && settings.subcoordinators)) {
+      await context.storage.set(`session:${sessionID}`, { ...settings, enabled: false, subcoordinators: false })
+      return { ...settings, enabled, subcoordinators: false }
+    }
+    return { ...settings, enabled, subcoordinators: settings.subcoordinators ?? false }
   }
 
   async function direct(sessionID: string): Promise<SessionInfo[]> {
@@ -45,7 +53,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
   }
 
   async function effective(sessionID: string, agent: string) {
-    if (agent !== lead) return get(sessionID)
+    if (agent !== lead) return get(sessionID, agent)
     const session = await context.session.get({ sessionID })
     if (!session.parentID) return defaults
     const parent = await get(session.parentID)
@@ -98,7 +106,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
       agent: input.agent ?? current.agent,
       model: input.model ?? current.model,
     }
-    if (input.subcoordinators && !next.enabled) throw new Error("Enable /multitask first.")
+    if (input.subcoordinators && !next.enabled) throw new Error("Select Multitask with Shift+Tab and send a prompt first.")
     if (next.subcoordinators) {
       const session = await context.session.get({ sessionID: input.sessionID })
       if (session.parentID) throw new Error("Only a root coordinator can enable subcoordinators.")
@@ -121,12 +129,9 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
         throw new Error("Multitask has active or pending workers. Stop them or wait for completion.")
     }
     if (next.enabled || input.agent !== undefined || input.model !== undefined) await validate(next, input.sessionID)
-    if (next.enabled) {
-      await context.session.instructions.entry.put({ sessionID: input.sessionID, key: instructionKey, value: coordinatorInstruction(next) })
-    } else {
-      await context.session.instructions.entry.remove({ sessionID: input.sessionID, key: instructionKey })
-    }
-    await context.storage.set(`session:${input.sessionID}`, next)
+    if (next.enabled !== current.enabled)
+      await context.session.switchAgent({ sessionID: input.sessionID, agent: next.enabled ? primary : "build" })
+    await context.storage.set(`session:${input.sessionID}`, { ...next, enabled: false })
     return next
   }
 

@@ -16,6 +16,8 @@ Use the upstream implementation when it covers the contract. If the minimum supp
 
 ## Review log
 
+- **0.6.0 · primary agent.** Native `agent.cycle` owns Shift+Tab on home and session screens. The selected agent now controls coordinator instructions and worker tools. If the agent editor gains an insertion API, replace Plan re-registration with insertion after Build. Verify visible order, Plan restrictions and first-prompt delegation.
+
 - **0.5.0 · subcoordinators.** OpenCode already enforces `experimental.subagent_depth` and delivers reports to the immediate parent. Check for native per-conversation delegation grants and per-parent child limits before extending `src/coordinator.ts`. Retire the hidden lead profile and reservation logic when native controls cover concurrent launches, follow-ups and revocation without granting ordinary workers delegation rights.
 
 - **0.4.0 · per-worker model choice.** Check whether upstream `subagent.model` allows coordinator discretion and exposes a live shortlist with exact IDs and variants. When both land, delete the session-specific model description rewrite and `frontierModels`. Verify with a provider whose release timestamps are zero, a different child model, explicit pins and follow-ups.

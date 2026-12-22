@@ -67,7 +67,14 @@ try {
       await Bun.sleep(100)
     }
   }
-  assert.equal((await rpc("set", { enabled: true })).enabled, true)
+  const agents = (await client.agent.list({ location })).data.filter(agent => !agent.hidden && agent.mode !== "subagent")
+  assert.deepEqual(agents.slice(0, 3).map(agent => agent.name), ["Build", "Multitask", "Plan"])
+  const fresh = await client.session.create({ location, agent: "multitask", title: "New session" })
+  assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, true)
+  await client.session.switchAgent({ sessionID: fresh.id, agent: "plan" })
+  assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, false)
+  await client.session.switchAgent({ sessionID, agent: "multitask" })
+  assert.equal((await rpc("get")).enabled, true)
   assert.equal((await rpc("get")).subcoordinators, false)
   assert.equal((await rpc("set", { subcoordinators: true })).subcoordinators, true)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })

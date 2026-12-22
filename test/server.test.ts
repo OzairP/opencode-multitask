@@ -18,6 +18,7 @@ function fixture(depth = 1) {
     storage: { get: async (key: string) => values.get(key), set: async (key: string, value: unknown) => { values.set(key, value) } },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions.get(sessionID),
+      switchAgent: async ({ sessionID, agent }: { sessionID: string; agent: string }) => { sessions.get(sessionID)!.agent = agent },
       list: async ({ parentID }: { parentID: string }) => ({ data: [...sessions.values()].filter((session) => session.parentID === parentID), cursor: {} }),
       instructions: { entry: {
         put: async ({ sessionID, value }: { sessionID: string; value: string }) => { instructions.set(sessionID, value) },
@@ -83,15 +84,29 @@ test("parallel reservations respect existing children and release failed calls",
   expect(workers.filter(result => result.status === "fulfilled")).toHaveLength(2)
 })
 
-test("mode persists per session and removes its coordinator instructions on exit", async () => {
+test("native selection and slash commands share one mode across reconnects", async () => {
   const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)
   expect((await coordinator.get("ses_parent")).enabled).toBe(false)
   await coordinator.set({ sessionID: "ses_parent", enabled: true })
-  expect(state.instructions.get("ses_parent")).toContain("parallel")
+  expect(state.sessions.get("ses_parent")?.agent).toBe("multitask")
   expect((await createCoordinator(state.context).get("ses_parent")).enabled).toBe(true)
   expect((await coordinator.get("ses_other")).enabled).toBe(false)
   await coordinator.set({ sessionID: "ses_parent", enabled: false })
+  expect(state.sessions.get("ses_parent")?.agent).toBe("build")
+  state.sessions.get("ses_parent")!.agent = "multitask"
+  expect((await coordinator.get("ses_parent")).enabled).toBe(true)
+  state.sessions.get("ses_parent")!.agent = "plan"
+  expect((await coordinator.get("ses_parent")).enabled).toBe(false)
+})
+
+test("an old enabled flag cannot turn Plan into a coordinator", async () => {
+  const state = fixture()
+  state.sessions.get("ses_parent")!.agent = "plan"
+  state.values.set("session:ses_parent", { enabled: true, agent: "general", model: "test/chat", subcoordinators: true })
+  state.instructions.set("ses_parent", "old delegation instructions")
+  const coordinator = createCoordinator(state.context, state.client)
+  expect(await coordinator.get("ses_parent")).toMatchObject({ enabled: false, model: "test/chat", subcoordinators: false })
   expect(state.instructions.has("ses_parent")).toBe(false)
 })
 
