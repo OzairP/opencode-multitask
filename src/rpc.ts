@@ -39,4 +39,4 @@ export const Multitask = Rpc.define({
   },
 })
 
-export const defaults: Settings = { enabled: false, agent: "general", model: "inherit" }
+export const defaults: Settings = { enabled: false, agent: "general", model: "auto" }

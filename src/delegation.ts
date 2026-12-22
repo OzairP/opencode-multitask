@@ -20,7 +20,6 @@ export async function applySelection(
   const settings = await coordinator.get(sessionID)
   if (!settings.enabled) return value
   const input = decode(value)
-  const parent = await context.session.get({ sessionID })
   const child = input.sessionID ? await context.session.get({ sessionID: input.sessionID }) : undefined
   if (child && child.parentID !== sessionID) throw new Error("The target session is not a child of this coordinator.")
   if (input.sessionID && !child) throw new Error("Worker session not found.")
@@ -30,10 +29,13 @@ export async function applySelection(
     const { model: _, ...followup } = input
     return { ...followup, agent }
   }
-  const selected = settings.model === "inherit" ? parent.model : undefined
+  const requested = settings.model === "auto" ? input.model : undefined
+  if (requested && !requested.includes("/")) throw new Error("Choose a model as providerID/modelID or omit it to inherit.")
+  const inherit = settings.model === "inherit" || (settings.model === "auto" && !requested)
+  const selected = inherit ? (await context.session.get({ sessionID })).model : undefined
   const model = selected
     ? `${selected.providerID}/${selected.id}${selected.variant === undefined ? "" : `#${selected.variant}`}`
-    : settings.model === "inherit" ? undefined : settings.model
+    : inherit ? undefined : requested ?? settings.model
   if (!model) throw new Error("Select a coordinator model before you delegate a worker.")
   return { ...input, agent, model: await coordinator.validate({ ...settings, agent, model }, sessionID, Boolean(selected)) }
 }

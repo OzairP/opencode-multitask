@@ -17,16 +17,21 @@ const env = {
 }
 const requests: string[][] = []
 let delegated = false
+let advertised = false
 const provider = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
-    const body = await request.json() as { tools?: { function: { name: string } }[] }
+    const body = await request.json() as { tools?: { function: { name: string; description: string } }[] }
     const tools = body.tools?.map(tool => tool.function.name) ?? []
     requests.push(tools)
     const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated
-    if (delegate) delegated = true
+    if (delegate) {
+      delegated = true
+      const tool = body.tools?.find(t => t.function.name === "subagent")
+      advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")
+    }
     const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
-      function: { name: "subagent", arguments: JSON.stringify({ agent: "explore", description: "Fixture delegation", prompt: "Reply done" }) },
+      function: { name: "subagent", arguments: JSON.stringify({ agent: "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
     }] } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
       choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
@@ -42,7 +47,7 @@ try {
     plugins: [plugin], model: "fixture/fixture", update: "disable",
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
-      models: { fixture: { name: "Fixture", capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } } },
+      models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
     } },
   }))
   service("start")
@@ -74,7 +79,8 @@ try {
     const worker = (await client.session.list({ parentID: sessionID })).data.find(item => item.id !== child.id)
     if (worker) {
       assert.equal(worker.agent, "general", "Coordinator selection must override explore")
-      assert.equal(worker.model?.id, "fixture")
+      assert(advertised, "Provider must see the frontier model ID and permission to choose it")
+      assert.equal(worker.model?.id, "gpt-99")
       console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, delegation, worker discovery and cancellation passed`)
       break
     }

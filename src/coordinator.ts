@@ -3,6 +3,7 @@ import { OpenCode, type OpenCodeClient, type SessionInfo } from "@opencode/clien
 import { discover, headers } from "@opencode/client/service"
 import { Schema } from "effect"
 import { defaults, Settings, type SettingsChange } from "./rpc"
+import { modelKey, workerModel } from "./model-picker"
 
 const decode = Schema.decodeUnknownSync(Settings)
 export const instructionKey = "opencode-multitask"
@@ -43,9 +44,10 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     ])
     if (!agents.data.some((agent) => agent.id === settings.agent && agent.mode !== "primary" && !agent.hidden))
       throw new Error(`Choose an available subagent. ${settings.agent} cannot run as a worker.`)
-    if (settings.model === "inherit") return settings.model
-    const [name, variant] = settings.model.split("#")
-    const model = models.data.find((model) => `${model.providerID}/${model.id}` === name)
+    if (settings.model === "inherit" || settings.model === "auto") return settings.model
+    const [name, variant, extra] = settings.model.split("#")
+    if (extra !== undefined) throw new Error("Expected providerID/modelID#variant")
+    const model = models.data.find((model) => workerModel(model) && modelKey(model) === name)
     if (!model) throw new Error(`Worker model ${name} is unavailable.`)
     if (variant !== undefined && !model.variants.some((item) => item.id === variant)) {
       if (inherited && variant === "default") return name
@@ -104,7 +106,9 @@ export function coordinatorInstruction(settings: Settings) {
     "The user enabled multitask mode and authorizes parallel delegation for this conversation.",
     "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies.",
-    `The user selected worker agent ${settings.agent} and model ${settings.model}. The plugin applies these choices to new workers.`,
+    settings.model === "auto"
+      ? `Use worker agent ${settings.agent}. The user authorizes you to choose any available tool-capable chat model and variant independently for each new worker. Honor specific user requests.`
+      : `The plugin applies worker agent ${settings.agent} and model ${settings.model} to new workers.`,
     "Keep user communication here. To steer a running worker mid-turn or resume a finished one, call subagent with its existing sessionID. Do not start a replacement for a follow-up.",
     "When the user asks to stop a worker, call multitask_stop with its sessionID. Do not restart that worker without a new request.",
     "Each native completion wakes you. If workers remain, act on a report when useful; otherwise yield by ending your turn. Never sleep or poll. When none remain, summarize results, failures and next steps for the user.",

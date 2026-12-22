@@ -3,7 +3,7 @@
 Live multitask coordination for OpenCode 2.x. The coordinator stays on the left. Real workers appear above its composer.
 
 ```text
-multitask   general ▾   Inherit parent ▾
+multitask   general ▾   Agent chooses ▾
 ⠋ general · Inspect plugin APIs
 ✓ general · Check terminal layout
 ```
@@ -13,8 +13,8 @@ multitask   general ▾   Inherit parent ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.3.0-darwin-arm64.tar.gz
-./opencode-multitask-0.3.0-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.4.0-darwin-arm64.tar.gz
+./opencode-multitask-0.4.0-darwin-arm64/install.sh
 ocm
 ```
 
@@ -33,11 +33,13 @@ Run `/multitask`, then send your task through the main composer. The coordinator
 
 - `/multitask` or `/mt` enables or disables mode for this conversation.
 - `/mt-agent` selects the agent for new workers.
-- `/mt-model` selects a model and optional variant from OpenCode’s current chat catalog. “Inherit parent” stays first, followed by your frequent and recent worker picks across sessions, then unpicked models newest first.
+- `/mt-model` selects **Agent chooses**, **Inherit parent**, or a specific worker model and optional variant.
 - `/mt-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
 - `/mt-stop` selects a worker to stop. You can also ask the coordinator to stop one.
 
-The selected agent and model are explicit choices. **Inherit parent** uses the coordinator's model and variant at delegation time. Existing workers keep their settings when you send follow-ups.
+**Agent chooses** is the default for new conversations. The coordinator sees a live shortlist of frontier model IDs and variants and can choose any enabled, tool-capable chat model per task. The shortlist groups common families by version, not benchmark scores. If the coordinator omits the model, the worker inherits the parent model and variant.
+
+**Inherit parent** forces inheritance. A pinned model overrides the coordinator’s choice. Existing conversations retain their setting; switch with `/mt-model`. Follow-ups preserve the original worker’s model.
 
 ### Follow up with a worker
 

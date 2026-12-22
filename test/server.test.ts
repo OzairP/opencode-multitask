@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import { createCoordinator } from "../src/coordinator"
 import { applySelection } from "../src/delegation"
+import { frontierModels, modelKey } from "../src/model-picker"
+import type { ModelInfo } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
 import type { OpenCodeClient } from "@opencode/client"
 import type { SessionInfo } from "@opencode/client"
@@ -67,12 +69,24 @@ test("stop cancels only the selected worker subtree and its pending inputs", asy
   expect(state.cancelled).toEqual(["msg_pending"])
 })
 
+test("frontier shortlist uses numeric versions without dates and prefers the coordinator provider", () => {
+  const model = (id: string, providerID = "gateway") => ({ id, providerID, enabled: true, capabilities: { tools: true }, time: { released: 0 } }) as ModelInfo
+  const models = [model("gpt-6.9"), model("gpt-6.10"), model("openai/gpt-6.10", "local"), model("gpt-7-mini"),
+    model("claude-opus-5-5"), { ...model("claude-opus-6"), enabled: false }, model("gemini-4-argon"), model("gemini-4-carbon")]
+  expect(frontierModels(models, "local").map(modelKey)).toEqual([
+    "local/openai/gpt-6.10", "gateway/claude-opus-5-5", "gateway/gemini-4-argon", "gateway/gemini-4-carbon",
+  ])
+})
+
 test("new workers use explicit selections and follow-ups preserve the existing worker", async () => {
   const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)
   const input = { agent: "explore", model: "wrong/model", description: "Inspect code", prompt: "Inspect the code" }
   expect(await applySelection(state.context, coordinator, "ses_parent", input)).toEqual(input)
   await coordinator.set({ sessionID: "ses_parent", enabled: true })
+  await expect(applySelection(state.context, coordinator, "ses_parent", input)).rejects.toThrow("unavailable")
+  expect(await applySelection(state.context, coordinator, "ses_parent", { ...input, model: "test/chat" })).toMatchObject({ model: "test/chat" })
+  await coordinator.set({ sessionID: "ses_parent", model: "inherit" })
   const selected = await applySelection(state.context, coordinator, "ses_parent", input)
   expect(selected).toMatchObject({ agent: "general", model: "test/chat#high" })
   await coordinator.set({ sessionID: "ses_parent", model: "test/chat" })

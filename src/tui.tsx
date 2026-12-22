@@ -88,6 +88,7 @@ export default Plugin.define({
       const catalog = await context.client.model.list({ location: location(id), types: ["chat"] })
       const models = rankedModels(catalog.data, history)
       const options = [
+        { title: "Agent chooses", value: "auto", description: "Choose a model and variant for each task" },
         { title: "Inherit parent", value: "inherit", description: "Use the coordinator model and variant" },
         ...models.map((model) => ({ title: model.name, value: modelKey(model), description: model.providerID })),
       ]
@@ -186,7 +187,7 @@ export function WorkerRows(props: {
     <box flexDirection="row" columnGap={1} flexWrap="wrap">
       <text fg={theme.text.muted}>multitask</text>
       <text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾</text>
-      <text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "inherit" ? "Inherit parent" : props.settings.model} ▾</text>
+      <text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "auto" ? "Agent chooses" : props.settings.model === "inherit" ? "Inherit parent" : props.settings.model} ▾</text>
     </box>
     <Show when={props.error}><text fg={theme.text.feedback.warning.base}>State unavailable · {props.error}</text></Show>
     <Show when={props.workers.length > 0}>

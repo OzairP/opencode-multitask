@@ -25,7 +25,7 @@ test.each([80, 38])("real workers stack above the composer at width %i", async (
   try {
     await screen.renderOnce()
     const frame = screen.captureCharFrame()
-    expect(frame).toContain("Inherit parent")
+    expect(frame).toContain("Agent chooses")
     expect(frame.split("\n").filter((line) => line.includes("general ·"))).toHaveLength(2)
     expect(frame).toContain("waiting")
     expect(frame).not.toContain("simulation")

@@ -4,6 +4,7 @@ import { Multitask } from "./rpc"
 import { applySelection } from "./delegation"
 import { createProgress } from "./progress"
 import { Schema } from "effect"
+import { frontierModels, modelKey } from "./model-picker"
 
 export default Plugin.define({
   id: "opencode-multitask",
@@ -46,7 +47,21 @@ export default Plugin.define({
       },
     }))
     await context.session.hook("context", async (event) => {
-      if (!(await coordinator.get(event.sessionID)).enabled) { delete event.tools.multitask_stop; return }
+      const settings = await coordinator.get(event.sessionID)
+      if (!settings.enabled) { delete event.tools.multitask_stop; return }
+      const tool = event.tools.subagent
+      if (settings.model === "auto" && tool) {
+        const { data } = await context.model.list({ location: context.location, types: ["chat"] })
+        const choices = frontierModels(data, event.model.providerID).map(model => {
+          const variants = model.variants.map(v => v.id).join(", ")
+          return variants ? `${modelKey(model)} (${variants})` : modelKey(model)
+        })
+        const description = "The user authorizes per-task model selection. Choose any available tool-capable chat model as providerID/modelID or providerID/modelID#variant. Omit to inherit the parent or for follow-ups. Use the models tool for other exact IDs."
+        const input = tool.input as { properties?: { model?: object } }
+        if (input.properties?.model) tool.input = { ...tool.input, properties: { ...input.properties, model: { ...input.properties.model, description } } }
+        tool.description += `\n${description}`
+        if (choices.length) tool.description += `\nFrontier options (not exhaustive):\n${choices.join("\n")}`
+      }
       const status = await progress.describe(event.sessionID, event.messages)
       if (status) event.system.push({ type: "text", text: status })
     })
