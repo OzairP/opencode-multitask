@@ -25,14 +25,15 @@ export async function applySelection(
     return value
   }
   const input = decode(value)
-  if (input.agent === lead && !settings.subcoordinators) throw new Error("Subcoordinators require /mt-subcoordinators on the root conversation.")
+  if (input.agent === lead && !settings.maxCoordinators) throw new Error("Subcoordination is disabled.")
+  if (input.agent === lead && (await context.session.get({ sessionID })).parentID) throw new Error("Only the root can create subcoordinators.")
   const child = input.sessionID ? await context.session.get({ sessionID: input.sessionID }) : undefined
   if (child && child.parentID !== sessionID) throw new Error("The target session is not a child of this coordinator.")
   if (input.sessionID && !child) throw new Error("Worker session not found.")
   const agent = child?.agent ?? settings.agent
   // Native continuation preserves the current model without a switch, even mid-run.
   if (child) {
-    if (agent === lead && !settings.subcoordinators) throw new Error("Subcoordination is disabled.")
+    if (agent === lead && !settings.maxCoordinators) throw new Error("Subcoordination is disabled.")
     const { model: _, ...followup } = input
     return { ...followup, agent }
   }

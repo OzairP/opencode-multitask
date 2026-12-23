@@ -88,10 +88,14 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
     expect(state.settings.enabled).toBe(true)
     expect(notices.at(-1)).toContain("Multitask on")
     const nested = commands.find(command => command.slash?.name === "mt-subcoordinators")!
+    await nested.run("2")
+    expect(state.settings.maxCoordinators).toBe(2)
+    await nested.run("4")
+    expect(state.settings.maxCoordinators).toBe(2)
+    await nested.run("0")
+    expect(state.settings.maxCoordinators).toBe(0)
     await nested.run()
-    expect(state.settings.subcoordinators).toBe(true)
-    await nested.run()
-    expect(state.settings.subcoordinators).toBe(false)
+    expect(state.settings.maxCoordinators).toBe(3)
     const reads = state.reads
     listeners[0]({ details: { type: "server.connected", data: {} } } as Parameters<typeof listeners[0]>[0])
     await Promise.resolve()

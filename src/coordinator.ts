@@ -2,13 +2,12 @@ import type { Plugin } from "@opencode/plugin"
 import { OpenCode, type OpenCodeClient, type SessionInfo } from "@opencode/client"
 import { discover, headers } from "@opencode/client/service"
 import { Schema } from "effect"
-import { defaults, Settings, type SettingsChange } from "./rpc"
+import { defaults, maxLeads, Settings, type SettingsChange } from "./rpc"
 import { modelKey, workerModel } from "./model-picker"
 
 const decode = Schema.decodeUnknownSync(Settings)
 export const primary = "multitask"
 export const lead = "mt-subcoordinator"
-const leadLimit = 3
 export const leafLimit = 3
 
 export function createCoordinator(context: Plugin.Context, client?: OpenCodeClient) {
@@ -27,12 +26,11 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const settings = stored === undefined ? defaults : decode(stored)
     const enabled = (agent || (await context.session.get({ sessionID })).agent) === primary
     // Older bundles persisted coordinator instructions even when a different agent was selected.
-    if (settings.enabled) await context.session.instructions.entry.remove({ sessionID, key: "opencode-multitask" })
-    if (settings.enabled || (!enabled && settings.subcoordinators)) {
-      await context.storage.set(`session:${sessionID}`, { ...settings, enabled: false, subcoordinators: false })
-      return { ...settings, enabled, subcoordinators: false }
+    if (settings.enabled) {
+      await context.session.instructions.entry.remove({ sessionID, key: "opencode-multitask" })
+      await context.storage.set(`session:${sessionID}`, { ...settings, enabled: false })
     }
-    return { ...settings, enabled, subcoordinators: settings.subcoordinators ?? false }
+    return { ...settings, enabled, maxCoordinators: settings.maxCoordinators ?? maxLeads }
   }
 
   async function direct(sessionID: string): Promise<SessionInfo[]> {
@@ -57,13 +55,14 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const session = await context.session.get({ sessionID })
     if (!session.parentID) return defaults
     const parent = await get(session.parentID)
-    return parent.enabled && parent.subcoordinators ? { ...parent, subcoordinators: false } : defaults
+    if (!parent.enabled || !parent.maxCoordinators) return defaults
+    return { ...parent, agent: parent.agent === "explore" ? "explore" : "general", maxCoordinators: 0 }
   }
 
   // Count calls before session creation so parallel tool calls cannot all claim the last slot.
   const pending = new Map<string, Set<string>>()
   async function reserve(sessionID: string, callID: string, nested: boolean) {
-    const limit = nested ? leafLimit : leadLimit
+    const limit = nested ? leafLimit : (await get(sessionID)).maxCoordinators ?? maxLeads
     const calls = pending.get(sessionID) ?? new Set<string>()
     if (calls.size >= limit) throw new Error("Delegation limit reached. Reuse an existing sessionID.")
     calls.add(callID)
@@ -102,19 +101,13 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const current = await get(input.sessionID)
     const next = {
       enabled: input.enabled ?? current.enabled,
-      subcoordinators: (input.enabled ?? current.enabled) && (input.subcoordinators ?? current.subcoordinators ?? false),
+      maxCoordinators: input.maxCoordinators ?? current.maxCoordinators ?? maxLeads,
       agent: input.agent ?? current.agent,
       model: input.model ?? current.model,
     }
-    if (input.subcoordinators && !next.enabled) throw new Error("Select Multitask with Shift+Tab and send a prompt first.")
-    if (next.subcoordinators) {
+    if (input.maxCoordinators !== undefined) {
       const session = await context.session.get({ sessionID: input.sessionID })
-      if (session.parentID) throw new Error("Only a root coordinator can enable subcoordinators.")
-      if (!["general", "explore"].includes(next.agent)) throw new Error("Choose general or explore in /mt-agent first.")
-      const entries = await (await api()).config.get({ location: session.location })
-      const config = entries.findLast(entry => entry.type === "document" && entry.info.experimental !== undefined)
-      if (config?.type !== "document" || (config.info.experimental?.subagent_depth ?? 1) < 2)
-        throw new Error('Set "experimental": { "subagent_depth": 2 } in project opencode.json first.')
+      if (session.parentID) throw new Error("Only a root coordinator can set the subcoordinator limit.")
     }
     if (current.enabled && !next.enabled) {
       const connection = await api()
@@ -156,7 +149,7 @@ export function coordinatorInstruction(settings: Settings) {
     "The user enabled multitask mode and authorizes parallel delegation for this conversation.",
     "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies.",
-    ...(settings.subcoordinators ? [`You may assign independent workstreams to up to ${leadLimit} subcoordinators total using subagent with agent="${lead}". Each can delegate to ${leafLimit} workers. Reuse their sessionIDs for follow-ups. Use ordinary workers for other tasks.`] : []),
+    ...(settings.maxCoordinators ? [`You may assign independent workstreams to up to ${settings.maxCoordinators} subcoordinators total using subagent with agent="${lead}". Each can delegate to ${leafLimit} workers. Reuse their sessionIDs for follow-ups. Use ordinary workers for other tasks.`] : []),
     settings.model === "auto"
       ? `Use worker agent ${settings.agent}. The user authorizes you to choose any available tool-capable chat model and variant independently for each new worker. Honor specific user requests.`
       : `The plugin applies worker agent ${settings.agent} and model ${settings.model} to new workers.`,

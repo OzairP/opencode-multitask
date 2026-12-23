@@ -7,7 +7,7 @@ import type { Plugin } from "@opencode/plugin"
 import type { OpenCodeClient } from "@opencode/client"
 import type { SessionInfo } from "@opencode/client"
 
-function fixture(depth = 1) {
+function fixture() {
   const values = new Map<string, unknown>()
   const instructions = new Map<string, string>()
   const sessions = new Map<string, Pick<SessionInfo, "id" | "parentID" | "time" | "model" | "agent">>([
@@ -32,7 +32,6 @@ function fixture(depth = 1) {
   const interrupted: string[] = []
   const cancelled: string[] = []
   const client = {
-    config: { get: async () => [{ type: "document", info: { experimental: { subagent_depth: depth } } }] },
     experimental: { job: { list: async () => [] } },
     session: {
       active: async () => Object.fromEntries([...sessions.values()].filter((session) => (session.time.busy ?? 0) > (session.time.idle ?? 0)).map((session) => [session.id, {}])),
@@ -46,31 +45,28 @@ function fixture(depth = 1) {
   return { context, client, values, instructions, sessions, pending, interrupted, cancelled }
 }
 
-test("subcoordination requires host depth and root opt-in, and stops delegating immediately on opt-out", async () => {
-  const initial = fixture()
-  await expect(createCoordinator(initial.context, initial.client).set({ sessionID: "ses_parent", enabled: true, subcoordinators: true })).rejects.toThrow("subagent_depth")
-  const state = fixture(2)
+test("subcoordination defaults to three and respects a persistent per-root cap", async () => {
+  const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)
   const request = { agent: lead, description: "Team", prompt: "Delegate", model: "test/chat" }
   const root = { sessionID: "ses_parent", enabled: true }
-  await coordinator.set(root)
-  await expect(applySelection(state.context, coordinator, root.sessionID, request)).rejects.toThrow("mt-subcoordinators")
-  await coordinator.set({ ...root, subcoordinators: true })
+  expect((await coordinator.set(root)).maxCoordinators).toBe(3)
   expect(await applySelection(state.context, coordinator, root.sessionID, request)).toMatchObject({ agent: lead })
   state.sessions.set("ses_lead", { id: "ses_lead", parentID: root.sessionID, agent: lead, time: { created: 1, updated: 1 } })
-  await expect(coordinator.set({ sessionID: "ses_lead", enabled: true, subcoordinators: true })).rejects.toThrow("root")
-  await expect(applySelection(state.context, coordinator, "ses_lead", request, lead)).rejects.toThrow("mt-subcoordinators")
+  await expect(coordinator.set({ sessionID: "ses_lead", enabled: true, maxCoordinators: 1 })).rejects.toThrow("root")
+  await expect(applySelection(state.context, coordinator, "ses_lead", request, lead)).rejects.toThrow("disabled")
   const worker = { ...request, agent: "general" }
   expect(await applySelection(state.context, coordinator, "ses_lead", worker, lead)).toMatchObject(worker)
-  await coordinator.set({ ...root, subcoordinators: false })
+  await coordinator.set({ ...root, maxCoordinators: 1 })
+  await expect(coordinator.reserve(root.sessionID, "second", false)).rejects.toThrow("ses_lead")
+  await coordinator.set({ ...root, maxCoordinators: 0 })
   await expect(applySelection(state.context, coordinator, "ses_lead", worker, lead)).rejects.toThrow("disabled")
-  await coordinator.set({ ...root, subcoordinators: true })
   await coordinator.set({ sessionID: root.sessionID, enabled: false })
-  expect((await coordinator.set(root)).subcoordinators).toBe(false)
+  expect((await coordinator.set(root)).maxCoordinators).toBe(0)
 })
 
 test("parallel reservations respect existing children and release failed calls", async () => {
-  const state = fixture(2)
+  const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)
   const attempts = await Promise.allSettled(["a", "b", "c", "d"].map(id => coordinator.reserve("ses_parent", id, false)))
   expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(3)
@@ -106,7 +102,7 @@ test("an old enabled flag cannot turn Plan into a coordinator", async () => {
   state.values.set("session:ses_parent", { enabled: true, agent: "general", model: "test/chat", subcoordinators: true })
   state.instructions.set("ses_parent", "old delegation instructions")
   const coordinator = createCoordinator(state.context, state.client)
-  expect(await coordinator.get("ses_parent")).toMatchObject({ enabled: false, model: "test/chat", subcoordinators: false })
+  expect(await coordinator.get("ses_parent")).toMatchObject({ enabled: false, model: "test/chat", maxCoordinators: 3 })
   expect(state.instructions.has("ses_parent")).toBe(false)
 })
 

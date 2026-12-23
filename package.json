@@ -1,6 +1,6 @@
 {
   "name": "opencode-multitask",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Live multitask coordination and read-only worker transcripts for OpenCode",

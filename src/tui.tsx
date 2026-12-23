@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { nativeTranscript } from "./native"
 import { modelKey, rankedModels, recordPick, type ModelHistory } from "./model-picker"
-import { defaults, Multitask, type Settings, type SettingsChange } from "./rpc"
+import { defaults, maxLeads, Multitask, type Settings, type SettingsChange } from "./rpc"
 import { activeWorker, affectsWorkers, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
 
 const panelName = "opencode-multitask.trace"
@@ -70,12 +70,13 @@ export default Plugin.define({
       const next = await change({ sessionID: id, enabled: !settings[id].enabled })
       notify(next.enabled ? "Multitask on. Send your task to the coordinator." : "Multitask off.")
     }
-    async function toggleSubcoordinators() {
+    async function setSubcoordinators(input = "") {
       const id = currentID()
       if (!id) return
-      await refresh(id)
-      const next = await change({ sessionID: id, subcoordinators: !settings[id].subcoordinators })
-      notify(next.subcoordinators ? "Subcoordinators on: up to 3 leads, 3 workers each." : "Subcoordinators off. Existing work continues.")
+      const value = input.trim() || String(maxLeads)
+      if (!/^\d+$/.test(value) || Number(value) > maxLeads) throw new Error(`Use /mt-subcoordinators 0–${maxLeads}`)
+      const next = await change({ sessionID: id, maxCoordinators: Number(value) })
+      notify(next.maxCoordinators ? `Subcoordinator limit: ${next.maxCoordinators}` : "Subcoordinators off. Existing work continues.")
     }
     async function pickAgent() {
       const id = currentID()
@@ -155,8 +156,8 @@ export default Plugin.define({
     context.keymap.layer(() => ({ mode: "global", enabled: () => Boolean(currentID()), commands: [
       { id: "multitask.toggle", title: "Toggle multitask mode", group: "Multitask", palette: true,
         slash: { name: "multitask", aliases: ["mt"] }, run: () => toggle().catch(reportError) },
-      { id: "multitask.subcoordinators", title: "Toggle subcoordinators", group: "Multitask", palette: true,
-        slash: { name: "mt-subcoordinators" }, run: () => toggleSubcoordinators().catch(reportError) },
+      { id: "multitask.subcoordinators", title: "Set subcoordinator limit (0–3)", group: "Multitask", palette: true,
+        slash: { name: "mt-subcoordinators", arguments: true }, run: input => setSubcoordinators(input).catch(reportError) },
       { id: "multitask.trace", title: "View worker trace", group: "Multitask", palette: true,
         bind: "<leader>v", slash: { name: "mt-trace" }, run: () => pickWorker().catch(reportError) },
       { id: "multitask.agent", title: "Choose worker agent", group: "Multitask", palette: true,
@@ -196,7 +197,7 @@ export function WorkerRows(props: {
   return <box flexDirection="column" paddingLeft={1} paddingRight={1} marginBottom={1}>
     <box flexDirection="row" columnGap={1} flexWrap="wrap">
       <text fg={theme.text.muted}>multitask</text>
-      <Show when={props.settings.subcoordinators}><text fg={theme.text.muted}>subcoordinators on</text></Show>
+      <text fg={theme.text.muted}>leads: {props.settings.maxCoordinators ?? maxLeads}</text>
       <text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾</text>
       <text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "auto" ? "Agent chooses" : props.settings.model === "inherit" ? "Inherit parent" : props.settings.model} ▾</text>
     </box>

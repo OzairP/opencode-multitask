@@ -5,6 +5,7 @@ import path from "node:path"
 import { OpenCode } from "@opencode/client"
 import { discover, headers } from "@opencode/client/service"
 import { loadWorkers } from "../src/workers"
+import { pluginConfiguration } from "../cli/install"
 
 // Capture what actually reaches the provider, not just what the plugin tried to register.
 const home = await mkdtemp(path.join(os.tmpdir(), "ocm-service-"))
@@ -43,13 +44,13 @@ function service(action: string) {
   assert.equal(result.exitCode, 0, result.stderr.toString())
 }
 try {
-  await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, JSON.stringify({
-    plugins: [plugin], model: "fixture/fixture", update: "disable", experimental: { subagent_depth: 2 },
+  await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, pluginConfiguration(JSON.stringify({
+    model: "fixture/fixture", update: "disable",
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
       models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
     } },
-  }))
+  }), plugin, new Set()))
   service("start")
   const endpoint = await discover({ file: `${env.XDG_STATE_HOME}/opencode/service.json` })
   assert(endpoint, "Isolated service not found")
@@ -75,8 +76,8 @@ try {
   assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, false)
   await client.session.switchAgent({ sessionID, agent: "multitask" })
   assert.equal((await rpc("get")).enabled, true)
-  assert.equal((await rpc("get")).subcoordinators, false)
-  assert.equal((await rpc("set", { subcoordinators: true })).subcoordinators, true)
+  assert.equal((await rpc("get")).maxCoordinators, 3)
+  assert.equal((await rpc("set", { maxCoordinators: 2 })).maxCoordinators, 2)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
   await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })
   assert.equal((await loadWorkers(client, sessionID))[0]?.id, child.id)

@@ -13,8 +13,8 @@ multitask   general ▾   Agent chooses ▾
 Install the macOS release once, then run `ocm` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.6.0-darwin-arm64.tar.gz
-./opencode-multitask-0.6.0-darwin-arm64/install.sh
+tar -xzf opencode-multitask-0.6.1-darwin-arm64.tar.gz
+./opencode-multitask-0.6.1-darwin-arm64/install.sh
 ocm
 ```
 
@@ -41,22 +41,21 @@ Press **Shift+Tab** to cycle **Build → Multitask → Plan** on the new-session
 
 **Inherit parent** forces inheritance. A pinned model overrides the coordinator’s choice. Existing conversations retain their setting; switch with `/mt-model`. Follow-ups preserve the original worker’s model.
 
-### Opt into a subcoordinator
+### Subcoordinators
 
-Nesting is off by default. To allow one extra level in a project, merge this into its `opencode.json`:
+Multitask allows three subcoordinators by default. The composer shows the current limit. Change it per conversation:
 
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "experimental": { "subagent_depth": 2 }
-}
+```text
+/mt-subcoordinators 2    Limit this conversation to two leads
+/mt-subcoordinators 0    Disable further delegation by leads
+/mt-subcoordinators      Restore the default of three
 ```
 
-This raises OpenCode’s project-wide depth ceiling. In a Multitask conversation, run `/mt-subcoordinators` to opt in. Choose `general` or `explore` in `/mt-agent`. The composer shows **subcoordinators on**. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
+The installer sets OpenCode’s global nesting depth to at least two. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
 
-The root may create up to three `mt-subcoordinator` sessions alongside ordinary workers. Each lead can create up to three workers, for nine nested workers total. Completed sessions count toward both limits. Leads cannot create other leads. Follow-ups reuse the same slots. Each lead follows `/mt-model` and `/mt-agent` for new workers. These limits apply to this team's native `subagent` calls, not ordinary root workers or total model spend.
+Each lead can create up to three workers, for nine nested workers total. Completed sessions count toward both limits. Leads cannot create other leads. Follow-ups reuse the same slots. Leads follow `/mt-model` and use `general` or `explore` workers. The cap excludes ordinary root workers.
 
-Run `/mt-subcoordinators` again to prevent further delegation. Existing work continues. Use `/mt-stop` on the lead to interrupt its subtree. Turning multitask off clears the opt-in.
+Lowering the limit does not cancel existing work. Use `/mt-stop` on a lead to interrupt its subtree.
 
 ### Follow up with a worker
 
