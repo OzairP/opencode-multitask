@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
-import { createCoordinator, lead } from "../src/coordinator"
+import { createCoordinator, coordinatorInstruction, lead } from "../src/coordinator"
 import { applySelection } from "../src/delegation"
 import plugin from "../src/index"
-import { modelExamples } from "../src/model-picker"
+import { workerCatalog } from "../src/model-picker"
 import type { ModelInfo } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
 import type { OpenCodeClient } from "@opencode/client"
@@ -219,33 +219,25 @@ const model = (id: string, providerID = "gateway", variants = ["high"]) => ({
   id, providerID, enabled: true, variants: variants.map(id => ({ id })), capabilities: { tools: true }, time: { released: 0 },
 }) as ModelInfo
 
-test("auto examples group task fits, compare numeric versions and keep variants on their exact route", () => {
-  const models = [model("gpt-6.9-sol"), model("gpt-6.10-sol", "gateway", []), model("openai/gpt-6.10-sol", "local", ["low", "high"]), model("gpt-6-luna"),
-    model("claude-opus-5-5"), { ...model("claude-opus-6"), enabled: false }, model("gemini-4-argon"), model("gemini-3.8-flash"),
-    model("gpt-6-luna-healthcare"), { ...model("claude-haiku-6"), status: "deprecated" as const }]
-  const text = modelExamples(models)
-  expect(modelExamples(models.reverse())).toEqual(text)
-  expect(text).toContain("Bounded retrieval and extraction:\ngateway/gpt-6-luna (high)")
-  expect(text).toContain("Implementation and interpretation:\nlocal/openai/gpt-6.10-sol (low, high)")
-  expect(text).toContain("gateway/gemini-3.8-flash")
-  expect(text).toContain("Complex reasoning and synthesis:\ngateway/claude-opus-5-5")
-  expect(text).toContain("gateway/gemini-4-argon")
-  expect(text.match(/gpt-6.10-sol/g)).toHaveLength(1)
-  expect(text).not.toMatch(/healthcare|haiku-6|opus-6|6\.9-sol/)
+test("catalog keeps every eligible route with its own variants regardless of naming or list order", () => {
+  const models = [model("next-1"), model("next-2"), model("next-2", "other", ["low", "high"]), model("next-2-law", "other", []),
+    { ...model("disabled"), enabled: false }, { ...model("old"), status: "deprecated" as const },
+    { ...model("chat"), capabilities: { tools: false } } as ModelInfo, { ...model("image"), type: "image" as const }]
+  const text = workerCatalog(models)
+  expect(workerCatalog(models.reverse())).toBe(text)
+  expect(text.split("\n")).toEqual(["gateway/next-1 (high)", "gateway/next-2 (high)", "other/next-2 (high, low)", "other/next-2-law"])
+  expect(workerCatalog(Array.from({length: 1000}, (_, i) => model(`route-${i}`)))).toContain("models tool")
 })
 
-test("unknown catalogs offer distinct families before duplicate versions regardless of provider names", () => {
-  const models = [1, 2, 3, 4, 5, 6, 9, 10].map(n => model(`alpha-${n}`, "aaa"))
-  const text = modelExamples([...models, model("beta-2", "zzz", []), model("other/alpha-10", "zzz")])
-  expect(text.split("\n").slice(1)).toEqual(["aaa/alpha-10 (high)", "zzz/beta-2"])
-  expect(modelExamples([model("beta-2", "aaa", []), model("alpha-10", "zzz")]).split("\n").slice(1))
-    .toEqual(["zzz/alpha-10 (high)", "aaa/beta-2"])
-})
-
-test("specialists and unusable routes never fill the general-purpose fallback", () => {
-  expect(modelExamples([model("gpt-6-codex-mini"), model("claude-opus-5-law"), model("gemini-4-flash-cyber"),
-    model("text-embedding-3"), { ...model("chat"), capabilities: { tools: false } } as ModelInfo,
-    { ...model("image"), type: "image" }])).toBe("")
+test("only automatic selection gives coordinators family preferences", async () => {
+  const state = fixture()
+  const coordinator = createCoordinator(state.context, state.client)
+  for (const model of ["auto", "inherit", "test/chat"]) {
+    const settings = await coordinator.set({ sessionID: "ses_parent", enabled: true, model })
+    for (const agent of ["multitask", lead]) {
+      expect(coordinatorInstruction(settings, agent).includes("Sonnet 5.6+")).toBe(model === "auto")
+    }
+  }
 })
 
 test("new workers use explicit selections and follow-ups preserve the existing worker", async () => {

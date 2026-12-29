@@ -27,8 +27,11 @@ const provider = Bun.serve({
     const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
     if (delegate) {
       assert(JSON.stringify(body).includes("go wide first"), "Both coordinator levels should receive research guidance")
+      assert(JSON.stringify(body).includes("Sonnet 5.6+"), "Missing automatic model preferences")
       const tool = body.tools?.find(t => t.function.name === "subagent")
       assert(tool, "Missing subagent tool")
+      assert(!tool.function.description.includes("Sonnet 5.6+"), "Routing preferences belong in the system prompt")
+      assert(tool.function.description.includes("fixture/fixture"), "Missing unclassified route")
       assert(tool.function.description.includes("fixture/gpt-6.3-astra"), "Missing reasoning route")
       assert(tool.function.description.includes("fixture/gpt-6-luna"), "Missing retrieval route")
       assert(!JSON.stringify(tool).includes("NEVER set this"), "Native restriction conflicts with auto selection")
