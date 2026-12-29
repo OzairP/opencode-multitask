@@ -199,6 +199,15 @@ function shortModel(label: string) {
   return label.slice(label.lastIndexOf("/") + 1).replace("#", " · ")
 }
 
+function trayModel(label: string, width: number) {
+  const model = shortModel(label)
+  if (!width || width >= 64) return model
+  const id = model.split(" · ")[0]
+  return id.replace(/^claude-/, "").replace(/-(astra|preview)$/, "").replace(/^gemini-([\d.]+)-pro$/, "gemini-$1")
+}
+
+const trayLimit = 8
+
 export function WorkerRows(props: {
   context: Context; settings: Settings; workers: Worker[]; frame: number; selected?: string; error?: string
   choose: (id: string) => void; agent: () => void; model: () => void
@@ -207,6 +216,15 @@ export function WorkerRows(props: {
   const customAgent = () => props.settings.agent !== defaults.agent
   const [width, setWidth] = createSignal(0)
   const customModel = () => props.settings.model !== defaults.model
+  const overflow = createMemo(() => {
+    if (props.workers.length <= trayLimit) return ""
+    const parts = [`+${props.workers.length - trayLimit} more`]
+    for (const status of ["failed", "waiting"]) {
+      const count = props.workers.filter(worker => worker.status === status).length
+      if (count) parts.push(`${count} ${status}`)
+    }
+    return parts.join(" · ")
+  })
   const rows = createMemo(() => {
     // Walk away from the composer, then display children above their parents.
     const top = new Map(props.workers.map(worker => [worker.parentID, worker.id]))
@@ -224,25 +242,45 @@ export function WorkerRows(props: {
       <box flexDirection="row" flexWrap="wrap">
         <text fg={theme.text.muted}>New workers: </text>
         <Show when={customAgent()}><text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾ </text></Show>
-        <Show when={customModel()}><text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "inherit" ? "Inherit parent" : shortModel(props.settings.model)} ▾</text></Show>
+        <Show when={customModel()}><text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "inherit" ? "Inherit parent" : trayModel(props.settings.model, width())} ▾</text></Show>
       </box>
     </Show>
     <Show when={props.error}><text fg={theme.text.feedback.warning.base}>State unavailable · {props.error}</text></Show>
     <Show when={props.workers.length > 0}>
-      <scrollbox height={Math.min(8, props.workers.length)} flexShrink={0} scrollX={false} stickyScroll stickyStart="bottom" scrollbarOptions={{ visible: false }}>
-        <For each={rows()}>{({worker, branch}) => <box flexDirection="row"
+      <Show when={overflow()}><text fg={theme.text.muted} wrapMode="none" height={1}>↕ {overflow()}{width() >= 48 ? " · scroll" : ""}</text></Show>
+      <scrollbox height={Math.min(trayLimit, props.workers.length)} flexShrink={0} scrollX={false} stickyScroll stickyStart="bottom" scrollbarOptions={{ visible: false }}>
+        <For each={rows()}>{({worker, branch}) => {
+          const status = () => worker.status === "running" || worker.status === "done" ? "" : ` ${worker.status}`
+          const model = () => {
+            if (width() && width() < 34) return ""
+            const label = ` ${trayModel(worker.modelLabel, width())}`
+            const limit = Math.floor((width() - 2) * (width() >= 64 ? 0.48 : 0.33))
+            return width() ? Bun.sliceAnsi(label, 0, limit, { ellipsis: "…" }) : label
+          }
+          const label = createMemo(() => {
+            // Reserve both gutters and the status glyph before fitting the title.
+            const room = width() - 4 - Bun.stringWidth(branch + status() + model())
+            const lead = role(worker) === "Subcoordinator"
+            const prefix = !lead ? "" : !width() || room >= 36 ? "Subcoordinator · " : "Lead · "
+            const available = Math.max(1, room - prefix.length)
+            const title = width() ? Bun.sliceAnsi(worker.title, 0, available, { ellipsis: "…" }) : worker.title
+            const activity = worker.status === "running" && worker.activity && width() >= 64 &&
+              Bun.stringWidth(worker.title + " · " + worker.activity) <= available ? worker.activity : undefined
+            return { prefix, title, activity }
+          })
+          return <box flexDirection="row" height={1} flexShrink={0}
           backgroundColor={props.selected === worker.id ? theme.background.action.secondary.selected : undefined} onMouseUp={() => props.choose(worker.id)}>
           <text fg={theme.text.muted} flexShrink={0}>{branch}</text>
           <text fg={worker.status === "failed" ? theme.text.feedback.error.base : worker.status === "done" ? theme.text.feedback.success.base : theme.text.feedback.info.base} flexShrink={0}>
             {worker.status === "running" ? spinner[props.frame % spinner.length] : worker.status === "done" ? "✓" : worker.status === "failed" ? "!" : worker.status === "cancelled" ? "×" : "·"}{" "}
           </text>
           <text fg={theme.text.base} wrapMode="none" flexGrow={1} minWidth={0}>
-            <Show when={role(worker) === "Subcoordinator"}><b>Subcoordinator · </b></Show>{worker.title}
-            <Show when={worker.status === "running" && worker.activity && width() >= 64}><span style={{ fg: theme.text.muted }}> · {worker.activity}</span></Show>
+            <Show when={label().prefix}><b>{label().prefix}</b></Show>{label().title}
+            <Show when={label().activity}><span style={{ fg: theme.text.muted }}> · {label().activity}</span></Show>
           </text>
-          <Show when={worker.status !== "running" && worker.status !== "done"}><text fg={theme.text.muted}> {worker.status}</text></Show>
-          <text fg={theme.text.muted} wrapMode="none" flexShrink={0} maxWidth="48%"> {shortModel(worker.modelLabel)}</text>
-        </box>}</For>
+          <Show when={status()}><text fg={theme.text.muted} wrapMode="none" flexShrink={0}>{status()}</text></Show>
+          <Show when={model()}><text fg={theme.text.muted} wrapMode="none" flexShrink={0}>{model()}</text></Show>
+        </box>}}</For>
       </scrollbox>
     </Show>
   </box></Show>

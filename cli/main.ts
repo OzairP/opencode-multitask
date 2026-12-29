@@ -7,7 +7,7 @@ const args = process.argv.slice(2)
 try {
   if (args[0] === "install") {
     const result = await installBundle(bundleRoot())
-    console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nRun ocm, then press Shift+Tab to select Swarm.`)
+    console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nOpen opencode and select Swarm with Shift+Tab or /swarm. Use ocm for native transcripts.`)
     if (!result.onPath) console.log(`Add this directory to PATH: ${result.command.slice(0, result.command.lastIndexOf("/"))}`)
   } else if (args.includes("--version") || args.includes("-v")) {
     console.log(`ocm ${pkg.version} (native transcripts for OpenCode ${upstream.version}; installed CLI otherwise)`)

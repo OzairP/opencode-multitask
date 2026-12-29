@@ -10,12 +10,12 @@ multitask   general ▾   Agent chooses ▾
 
 ## Use
 
-Install the macOS release once, then run `ocm` from any project:
+Install the macOS release once, then run `opencode` from any project:
 
 ```sh
 tar -xzf opencode-multitask-0.6.1-darwin-arm64.tar.gz
 ./opencode-multitask-0.6.1-darwin-arm64/install.sh
-ocm
+opencode
 ```
 
 Use `darwin-x64` on Intel Macs when a verified Intel release is available. Install OpenCode 2.3.2 or a later stable 2.x release. Patch and minor updates do not require reinstalling `ocm`.
@@ -29,7 +29,7 @@ ocm ~/code/project   # Open another project
 ocm -s SESSION_ID    # Resume a specific session
 ```
 
-Press **Shift+Tab** to cycle **Build → Swarm → Plan** on the new-session screen or in a conversation. Select Swarm and send your task. OpenCode commits the selection when you submit the prompt. The coordinator can delegate from the first message.
+Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is optional for rich worker transcripts. Press **Shift+Tab** to cycle **Build → Swarm → Plan** on the new-session screen or in a conversation. Select Swarm and send your task. OpenCode commits the selection when you submit the prompt. The coordinator can delegate from the first message.
 
 - `/swarm` enables or disables mode for this conversation.
 - `/swarm-agent` selects the agent for new workers.

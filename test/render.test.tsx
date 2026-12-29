@@ -64,6 +64,30 @@ test("tray stays hidden until work arrives, then distinguishes nested assignment
   } finally { await screen.dispose() }
 })
 
+test.each([38, 64, 80])("dense tray keeps one row per worker and surfaces offscreen failures at %i columns", async (width) => {
+  const workers = Array.from({ length: 12 }, (_, index): Worker => ({
+    ...worker, id: `ses_${index}`, modelLabel: "gateway/gemini-3.1-pro-preview#high",
+    title: index === 0 ? "Investigate checkout latency" : `Task ${index} profile middleware`,
+    agent: index === 0 ? "mt-subcoordinator" : "general", depth: index === 1 ? 1 : 0,
+    parentID: index === 1 ? "ses_0" : worker.parentID,
+    status: index === 1 ? "waiting" : index === 11 ? "failed" : "running", activity: "Searching middleware.ts",
+  }))
+  const screen = await testRender(() => <WorkerRows context={{ theme } as Context} settings={defaults} workers={workers} frame={0}
+    choose={() => {}} agent={() => {}} model={() => {}} />, { width, height: 12 })
+  try {
+    await screen.renderOnce()
+    await screen.renderOnce()
+    const lines = screen.captureCharFrame().trimEnd().split("\n")
+    expect(lines).toHaveLength(9)
+    expect(lines[0]).toContain("+4 more")
+    expect(lines[0]).toContain("1 failed")
+    expect(lines[0]).toContain("1 waiting")
+    expect(lines[7]).toMatch(/Task 1.*waiting/)
+    expect(lines[8]).toContain("Investig")
+    for (const line of lines) if (line.includes(" · Sear")) expect(line).toContain("Searching middleware.ts")
+  } finally { await screen.dispose() }
+})
+
 test("native pane receives the real session ID and provides only read-only pane controls", async () => {
   const layers: (() => KeymapLayer)[] = []
   const context = { theme,
