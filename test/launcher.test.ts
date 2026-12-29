@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test"
-import { launchArguments, launchEnvironment, requireCompatible, selectClient } from "../cli/launcher"
+import { interactive, launchArguments, launchEnvironment, requireCompatible, selectClient } from "../cli/launcher"
 import upstream from "../upstream.json"
+
+test("transparent mode only intercepts recognized interactive launches", () => {
+  for (const args of [[], ["-c"], ["./cli", "--session", "ses_example"], ["-p", "run"], ["--session=ses_a", "."]])
+    expect(interactive(args)).toBe(true)
+  for (const args of [["run", "text"], ["service", "status"], ["--version"], ["--help"], ["upgrade"], ["install"], ["--server=x"], ["--standalone"], ["--unknown"], ["-s"], ["future-command"]])
+    expect(interactive(args)).toBe(false)
+})
 
 test("only the matching service uses the patched client", () => {
   expect(selectClient(upstream.version, "native", null).patched).toBe(true)

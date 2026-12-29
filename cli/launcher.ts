@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 import { OpenCode } from "@opencode/client"
 import { discover, ensure, headers, type Endpoint } from "@opencode/client/service"
@@ -77,10 +77,33 @@ export async function managedService(installed: string | null) {
   return { endpoint, version: await serviceVersion(endpoint) }
 }
 
-export async function launch(args: string[], root: string) {
+// Unknown flags and bare names belong to stock OpenCode, including future subcommands.
+export function interactive(args: string[]) {
+  let directory = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (["-c", "--continue", "--auto", "--print-logs"].includes(arg)) continue
+    if (["-s", "--session", "-p", "--prompt", "--log-level"].includes(arg)) {
+      if (!args[++i] || args[i].startsWith("-")) return false
+      continue
+    }
+    if (/^--(session|prompt|log-level)=.+/.test(arg)) continue
+    if (directory || arg.startsWith("-") || !/[/.]/.test(arg) || !statSync(arg, { throwIfNoEntry: false })?.isDirectory()) return false
+    directory = true
+  }
+  return true
+}
+
+export function stockBinary() {
+  const stock = process.env.OCM_STOCK_BINARY || Bun.which("opencode")
+  if (stock && (!path.isAbsolute(stock) || realpathSync(stock) === realpathSync(process.execPath)))
+    throw new Error("Expected an absolute path to the original OpenCode executable.")
+  return stock
+}
+
+export async function launch(args: string[], root: string, installed = stockBinary()) {
   launchArguments(args, "")
   const native = path.join(root, "native", "opencode")
-  const installed = Bun.which("opencode")
   const { endpoint, version } = await managedService(installed)
   const { executable, patched } = selectClient(version, existsSync(native) ? native : undefined, installed)
   const password = endpoint.auth?.password
