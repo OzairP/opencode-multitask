@@ -3,7 +3,9 @@ import { Schema } from "effect"
 
 export const maxLeads = 3
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxLeads }))
+const capacity = Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })))
 export const Settings = Schema.Struct({
+  capacity,
   maxCoordinators: Schema.optionalKey(limit),
   enabled: Schema.Boolean,
   agent: Schema.String,
@@ -12,6 +14,7 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type
 
 export const SettingsChange = Schema.Struct({
+  capacity,
   maxCoordinators: Schema.optionalKey(limit),
   sessionID: Schema.String,
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -48,4 +51,4 @@ export const Multitask = Rpc.define({
   },
 })
 
-export const defaults: Settings = { enabled: false, agent: "general", model: "auto", maxCoordinators: 0 }
+export const defaults: Settings = { enabled: false, agent: "general", model: "auto", maxCoordinators: 0, capacity: 6 }

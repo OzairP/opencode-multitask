@@ -69,11 +69,17 @@ export default Plugin.define({
       if (event.tool !== "subagent") return
       event.input = await applySelection(context, coordinator, event.sessionID, event.input, event.agent)
       const input = event.input as { agent: string; sessionID?: string }
-      if (input && !input.sessionID && (event.agent === lead || input.agent === lead))
-        await coordinator.reserve(event.sessionID, event.id, event.agent === lead)
+      if (event.agent !== primary && event.agent !== lead) return
+      const key = `${event.sessionID}:${event.id}`
+      if (input.agent !== lead) await coordinator.admit(event.sessionID, key, input.sessionID)
+      try {
+        if (!input.sessionID && (event.agent === lead || input.agent === lead))
+          await coordinator.reserve(event.sessionID, event.id, event.agent === lead)
+      } catch (error) { coordinator.free(key); throw error }
     })
     await context.tool.hook("execute.after", async (event) => {
       if (event.tool !== "subagent") return
+      coordinator.free(`${event.sessionID}:${event.id}`)
       coordinator.release(event.sessionID, event.id)
       if (event.status !== "completed") return
       const id = event.result.metadata?.sessionID
@@ -106,7 +112,7 @@ export default Plugin.define({
       if (!settings.enabled) { delete event.tools.multitask_stop; return }
       if (event.agent === primary) event.system.push({ type: "text", text: coordinatorInstruction(settings) })
       const tool = event.tools.subagent
-      if (tool) tool.description += '\nWrite the description as a short action in progress, e.g. "Profiling slow queries" or "Comparing benchmark results".'
+      if (tool) tool.description += `\nWrite the description as a short action in progress, e.g. "Profiling slow queries". Shared worker limit: ${settings.capacity}. Defer excess work until a report frees capacity; never poll.`
       if (settings.model === "auto" && tool) {
         const { data } = await context.model.list({ location: context.location, types: ["chat"] })
         const choices = frontierModels(data, event.model.providerID).map(model => {
