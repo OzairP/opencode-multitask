@@ -17,12 +17,17 @@ Grade blind to arm. Repeat each matched set at least three times before drawing 
 
 ## Score observations
 
-Write one private JSON object per line, one per arm per task and trial. Example format (illustrative, not a measurement):
+Write one matched set per line in `trials.jsonl`. Give each repetition a distinct `trial` number within its task and kind. Record all four arms in any order. This example is illustrative, formatted across lines for readability; compact it to one line before use.
 
 ```json
-{"task":"survey","trial":1,"arm":"baseline","kind":"research","seconds":90,"tokens":4000,"workers":2,"failures":0,"corrections":0,"passed":false,"required":["dispatch","reuse","recovery","review","counterexample"],"supported":["dispatch","reuse"],"sources":["docs:dispatch","docs:dispatch"],"unresolved":1}
+{"task":"mini-survey","trial":1,"kind":"research","required":["dispatch","reuse"],"runs":[
+  {"arm":"baseline","seconds":90,"tokens":4000,"workers":2,"failures":0,"corrections":0,"passed":false,"supported":["dispatch"],"sources":["docs","docs"],"unresolved":1},
+  {"arm":"strategy","seconds":75,"tokens":3800,"workers":2,"failures":0,"corrections":0,"passed":true,"supported":["dispatch","reuse"],"sources":["docs","code"],"unresolved":0},
+  {"arm":"catalog","seconds":60,"tokens":3200,"workers":1,"failures":0,"corrections":0,"passed":true,"supported":["dispatch","reuse"],"sources":["code"],"unresolved":0},
+  {"arm":"inherit","seconds":80,"tokens":3500,"workers":1,"failures":1,"corrections":0,"passed":false,"supported":[],"sources":[],"unresolved":0}
+]}
 ```
 
-For research, use the same canonical fact IDs for equivalent findings, include only findings checked against their sources, and list canonical source IDs with repetitions. Count unresolved material contradictions. For engineering use `kind: "engineering"` and omit `required`, `supported`, `sources`, and `unresolved`.
+For research, declare `required` once per set. Use distinct canonical IDs for the rubric, reuse IDs for equivalent verified findings in `supported`, and retain repetitions in `sources`. Count unresolved material contradictions. A pass requires full coverage and zero contradictions; record a timeout as `passed: false` even with complete evidence. For diagnosis and bounded work use `kind: "engineering"` and omit `required`, `supported`, `sources`, and `unresolved`.
 
-Run `bun script/eval-routing.ts runs.jsonl > comparisons.jsonl`. The scorer rejects missing or duplicate arms and mismatched rubrics. Inspect paired gains and losses first, then coverage, duplication, elapsed time and token differences. The scorer does not call providers or judge citations. Keep raw session data out of the repository.
+Run `bun script/eval-routing.ts trials.jsonl > comparisons.jsonl`. The scorer rejects repeated sets, missing or duplicate arms, invalid measurements and unsupported passes. Each output line compares one arm to its own baseline; negative deltas mean less time or fewer tokens. Inspect gains and losses first, then coverage, duplication and resource use. The scorer does not call providers or judge citations. Keep raw session data out of the repository.
