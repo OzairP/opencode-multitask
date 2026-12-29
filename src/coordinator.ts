@@ -209,15 +209,24 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
   return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume, admit, free: (key: string) => slots.delete(key) }
 }
 
+export function delegationStrategy(settings: Settings) {
+  return [
+    "Identify independent questions or ownership boundaries first. Dispatch complementary work together within capacity; keep simple or tightly coupled tasks with one owner. Reuse context for continuations, start fresh for independent judgment.",
+    "For broad research, go wide first: divide distinct sources, implementations, prior art and counterevidence among workers. Ask for cited findings and gaps. Follow up only on missing evidence or material conflicts; stop when further searches are unlikely to change the answer or the budget is reached.",
+    "Debug by testing competing hypotheses, then focus on the discriminating check. For design or review, seek independent alternatives or criticism when useful. Resolve disagreements with evidence, not votes.",
+    ...(settings.model === "auto" ? ["Honor user choices and applicable workflow rules first. Choose a capable model per new task: lightweight for bounded retrieval or extraction, balanced for implementation and interpretation, strong for ambiguous diagnosis, consequential decisions and synthesis. Set effort separately by uncertainty, not task length or worker count. Escalate unresolved questions. Do not infer performance or price from list order, version or provider."] : []),
+  ].join("\n")
+}
+
 export function coordinatorInstruction(settings: Settings) {
   return [
     "The user enabled Swarm and authorizes parallel delegation for this conversation.",
     `At most ${settings.capacity ?? 6} ordinary workers may run across this conversation. Keep excess assignments in your plan and release them on completion reports. Do not poll.`,
-    "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
+    delegationStrategy(settings),
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies. Workers must test their own changes and report results. Integrate their work and run relevant cross-cutting checks. A separate review is optional unless requested.",
     ...(settings.maxCoordinators ? [`You may assign independent workstreams to up to ${settings.maxCoordinators} subcoordinators total using subagent with agent="${lead}". Each can delegate to ${leafLimit} workers. Reuse their sessionIDs for follow-ups. Use ordinary workers for other tasks.`] : []),
     settings.model === "auto"
-      ? `Use worker agent ${settings.agent}. The user authorizes you to choose any available tool-capable chat model and variant independently for each new worker. Honor specific user requests.`
+      ? `Use worker agent ${settings.agent}.`
       : `The plugin applies worker agent ${settings.agent} and model ${settings.model} to new workers.`,
     "Keep user communication here. To steer a running worker mid-turn or resume a finished one, call subagent with its existing sessionID. Do not start a replacement for a follow-up.",
     "When the user asks to stop a worker, call multitask_stop with its sessionID. Do not restart that worker without a new request.",
