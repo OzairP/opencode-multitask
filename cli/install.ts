@@ -1,4 +1,4 @@
-import { chmod, cp, lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, cp, lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile, access } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -50,6 +50,75 @@ async function configPath(directory: string) {
   return path.join(directory, "opencode.json")
 }
 
+// Homebrew owns the opt links. Only install per-user links and a stable plugin reference.
+export async function manageBrew(action: "install" | "uninstall", root: string, stock: string, env = process.env) {
+  const home = env.HOME ?? homedir()
+  const data = path.join(env.XDG_DATA_HOME ?? path.join(home, ".local/share"), "opencode-multitask")
+  const bin = env.OCM_BIN_DIR ?? path.join(home, ".local/bin")
+  const config = await configPath(path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "opencode"))
+  const target = path.join(root, "libexec/plugin")
+  const links = ["opencode", "ocm"].map(name => ({ file: path.join(bin, name), to: path.join(root, "libexec/shims", name) }))
+  const original = await optionalText(config) ?? "{}"
+  const plugins = configuration(original).plugins ?? []
+  const previous = new Set<string>()
+  for (const entry of plugins) {
+    const spec = typeof entry === "string" ? entry : entry.package
+    if (spec.startsWith(path.join(data, "releases") + path.sep) && spec.endsWith("/plugin")) previous.add(spec)
+  }
+  const backup = path.join(data, "before-homebrew.json")
+  const saved = await optionalText(backup)
+  if (action === "uninstall") {
+    if (!saved) throw new Error("No Swarm Homebrew installation to remove.")
+    const prior = JSON.parse(saved)
+    const remaining = plugins.flatMap(entry => {
+      if ((typeof entry === "string" ? entry : entry.package) !== target) return [entry]
+      if (!prior.plugin) return []
+      return [typeof entry === "string" ? prior.plugin : { ...entry, package: prior.plugin }]
+    })
+    if (JSON.stringify(remaining) !== JSON.stringify(plugins)) {
+      await saveConfig(config, original, applyEdits(original, modify(original, ["plugins"], remaining, {})))
+    }
+    for (const {file, to} of links) {
+      if (await readlink(file).catch(() => "") !== to) continue
+      await rm(file)
+      if (file.endsWith("/ocm") && prior.ocm) await symlink(prior.ocm, file)
+    }
+    await rm(backup)
+    return "Removed Swarm links. Run brew uninstall opencode-swarm to remove the formula."
+  }
+  await access(stock, 1)
+  await access(path.join(target, "package.json"))
+  let ocm: string | undefined
+  for (const {file, to} of links) {
+    await access(to, 1)
+    const info = await lstat(file).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error })
+    if (!info) continue
+    const dest = info.isSymbolicLink() ? await readlink(file) : ""
+    if (dest === to) continue
+    if (file.endsWith("/ocm") && path.resolve(bin, dest).startsWith(path.join(data, "releases") + path.sep)) ocm = dest
+    else throw new Error(`Preserve or move ${file} before installing Swarm.`)
+  }
+  const updated = pluginConfiguration(original, target, previous)
+  await mkdir(data, { recursive: true })
+  await mkdir(bin, { recursive: true })
+  if (!saved) await writeFile(backup, JSON.stringify({ocm, plugin: [...previous][0]}), {flag: "wx", mode: 0o600})
+  if (updated !== original) await saveConfig(config, original, updated)
+  for (const {file, to} of links) {
+    if (await readlink(file).catch(() => "") === to) continue
+    if (ocm && file.endsWith("/ocm")) await rm(file)
+    await symlink(to, file)
+  }
+  return `Swarm enabled. Put ${bin} before Homebrew in PATH.`
+}
+
+async function saveConfig(config: string, original: string, updated: string) {
+  await mkdir(path.dirname(config), { recursive: true })
+  if (await optionalText(config) !== undefined) await writeFile(`${config}.ocm-backup-${Date.now()}`, original, { mode: 0o600 })
+  const temporary = `${config}.ocm-${process.pid}`
+  await writeFile(temporary, updated.endsWith("\n") ? updated : `${updated}\n`, { mode: 0o600 })
+  await rename(temporary, config)
+}
+
 export async function installBundle(source: string, env: NodeJS.ProcessEnv = process.env) {
   const home = env.HOME ?? homedir()
   const data = path.join(env.XDG_DATA_HOME ?? path.join(home, ".local/share"), "opencode-multitask")
@@ -92,13 +161,7 @@ export async function installBundle(source: string, env: NodeJS.ProcessEnv = pro
   }
   await chmod(path.join(directory, "ocm"), 0o755)
   await chmod(path.join(directory, "native/opencode"), 0o755)
-  await mkdir(path.dirname(config), { recursive: true })
-  if (updated !== original || await optionalText(config) === undefined) {
-    if (await optionalText(config) !== undefined) await writeFile(`${config}.ocm-backup-${Date.now()}`, original, { mode: 0o600 })
-    const temporary = `${config}.ocm-${process.pid}`
-    await writeFile(temporary, updated.endsWith("\n") ? updated : `${updated}\n`, { mode: 0o600 })
-    await rename(temporary, config)
-  }
+  if (updated !== original) await saveConfig(config, original, updated)
   await mkdir(bin, { recursive: true })
   const link = `${command}.install-${process.pid}`
   await symlink(path.join(directory, "ocm"), link)
