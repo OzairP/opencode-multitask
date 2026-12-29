@@ -20,9 +20,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read compatibility pins
+        run: |
+          jq -er '"BUN_VERSION=\(.bun)\nMIN_TAG=v\(.minimumVersion)"' upstream.json >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: ${{ env.BUN_VERSION }}
       - id: release
         name: Resolve latest stable OpenCode
         env:
@@ -42,13 +45,16 @@ jobs:
           bun install --frozen-lockfile
           bun run typecheck
           bun run test
-          for version in v2.3.2 "$TAG"; do
+          for version in "$MIN_TAG" "$TAG"; do
+            if [[ -x "$RUNNER_TEMP/$version/opencode" ]]; then continue; fi
             dir="$RUNNER_TEMP/$version"
             gh release download "$version" -R anomalyco/opencode -p "opencode-darwin-$(uname -m).zip" -D "$dir"
             unzip -oq "$dir"/*.zip -d "$dir"
             bun script/verify-service.ts . "$dir/opencode"
           done
-          bun script/verify-upgrade.ts "$RUNNER_TEMP/v2.3.2/opencode" "$RUNNER_TEMP/$TAG/opencode"
+          if [[ "$MIN_TAG" != "$TAG" ]]; then
+            bun script/verify-upgrade.ts "$RUNNER_TEMP/$MIN_TAG/opencode" "$RUNNER_TEMP/$TAG/opencode"
+          fi
       - name: Check native patch and stage matching SDK versions
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -66,7 +72,7 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           bun run package
-          bun script/verify-installed.ts "dist/opencode-multitask-$(jq -r .version package.json)-darwin-$(uname -m)" "$RUNNER_TEMP/v2.3.2/opencode" "$RUNNER_TEMP/$TAG/opencode"
+          bun script/verify-installed.ts "dist/opencode-multitask-$(jq -r .version package.json)-darwin-$(uname -m)" "$RUNNER_TEMP/$MIN_TAG/opencode" "$RUNNER_TEMP/$TAG/opencode"
       - name: Verify native panel and transcript behavior
         run: |
           cd ".cache/opencode-$(jq -r .commit upstream.json)/packages/tui"
