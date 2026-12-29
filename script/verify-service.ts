@@ -18,7 +18,6 @@ const env = {
 }
 const requests: string[][] = []
 const delegated = new Set<string>()
-let advertised = false
 const provider = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
@@ -28,12 +27,18 @@ const provider = Bun.serve({
     const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
     if (delegate) {
       assert(JSON.stringify(body).includes("go wide first"), "Both coordinator levels should receive research guidance")
-      delegated.add(body.model)
+      assert(JSON.stringify(body).includes("Sonnet 5.6+"), "Missing automatic model preferences")
       const tool = body.tools?.find(t => t.function.name === "subagent")
-      advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")
+      assert(tool, "Missing subagent tool")
+      assert(!tool.function.description.includes("Sonnet 5.6+"), "Routing preferences belong in the system prompt")
+      assert(tool.function.description.includes("fixture/fixture"), "Missing unclassified route")
+      assert(tool.function.description.includes("fixture/gpt-6.3-astra"), "Missing reasoning route")
+      assert(tool.function.description.includes("fixture/gpt-6-luna"), "Missing retrieval route")
+      assert(!JSON.stringify(tool).includes("NEVER set this"), "Native restriction conflicts with auto selection")
+      delegated.add(body.model)
     }
     const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
-      function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
+      function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: body.model === "fixture" ? "fixture/gpt-6.3-astra" : "fixture/gpt-6-luna", description: "Fixture delegation", prompt: "Reply done" }) },
     }] } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
       choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
@@ -49,7 +54,7 @@ try {
     model: "fixture/fixture", update: "disable",
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
-      models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
+      models: Object.fromEntries(["fixture", "gpt-6.3-astra", "gpt-6-luna"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
     } },
   }), plugin, new Set()))
   service("start")
@@ -92,9 +97,8 @@ try {
     const worker = lead && (await client.session.list({ parentID: lead.id })).data[0]
     if (worker) {
       assert.equal(worker.agent, "general", "Coordinator selection must override explore")
-      assert(advertised, "Provider must see the frontier model ID and permission to choose it")
-      assert.equal(worker.model?.id, "gpt-99")
-      assert.equal(lead.model?.id, "gpt-99")
+      assert.equal(worker.model?.id, "gpt-6-luna")
+      assert.equal(lead.model?.id, "gpt-6.3-astra")
       assert.equal((await loadWorkers(client, sessionID)).find(row => row.id === worker.id)?.depth, 1)
       console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, nested delegation, worker discovery and cancellation passed`)
       break

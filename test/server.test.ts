@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
-import { createCoordinator, lead } from "../src/coordinator"
+import { createCoordinator, coordinatorInstruction, lead } from "../src/coordinator"
 import { applySelection } from "../src/delegation"
 import plugin from "../src/index"
-import { frontierModels, modelKey } from "../src/model-picker"
+import { workerCatalog } from "../src/model-picker"
 import type { ModelInfo } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
 import type { OpenCodeClient } from "@opencode/client"
@@ -215,13 +215,29 @@ test("stop cancels only the selected worker subtree and its pending inputs", asy
   expect(state.cancelled).toEqual(["msg_pending"])
 })
 
-test("frontier shortlist uses numeric versions without dates and prefers the coordinator provider", () => {
-  const model = (id: string, providerID = "gateway") => ({ id, providerID, enabled: true, capabilities: { tools: true }, time: { released: 0 } }) as ModelInfo
-  const models = [model("gpt-6.9"), model("gpt-6.10"), model("openai/gpt-6.10", "local"), model("gpt-7-mini"),
-    model("claude-opus-5-5"), { ...model("claude-opus-6"), enabled: false }, model("gemini-4-argon"), model("gemini-4-carbon")]
-  expect(frontierModels(models, "local").map(modelKey)).toEqual([
-    "local/openai/gpt-6.10", "gateway/claude-opus-5-5", "gateway/gemini-4-argon", "gateway/gemini-4-carbon",
-  ])
+const model = (id: string, providerID = "gateway", variants = ["high"]) => ({
+  id, providerID, enabled: true, variants: variants.map(id => ({ id })), capabilities: { tools: true }, time: { released: 0 },
+}) as ModelInfo
+
+test("catalog keeps every eligible route with its own variants regardless of naming or list order", () => {
+  const models = [model("next-1"), model("next-2"), model("next-2", "other", ["low", "high"]), model("next-2-law", "other", []),
+    { ...model("disabled"), enabled: false }, { ...model("old"), status: "deprecated" as const },
+    { ...model("chat"), capabilities: { tools: false } } as ModelInfo, { ...model("image"), type: "image" as const }]
+  const text = workerCatalog(models)
+  expect(workerCatalog(models.reverse())).toBe(text)
+  expect(text.split("\n")).toEqual(["gateway/next-1 (high)", "gateway/next-2 (high)", "other/next-2 (high, low)", "other/next-2-law"])
+  expect(workerCatalog(Array.from({length: 1000}, (_, i) => model(`route-${i}`)))).toContain("models tool")
+})
+
+test("only automatic selection gives coordinators family preferences", async () => {
+  const state = fixture()
+  const coordinator = createCoordinator(state.context, state.client)
+  for (const model of ["auto", "inherit", "test/chat"]) {
+    const settings = await coordinator.set({ sessionID: "ses_parent", enabled: true, model })
+    for (const agent of ["multitask", lead]) {
+      expect(coordinatorInstruction(settings, agent).includes("Sonnet 5.6+")).toBe(model === "auto")
+    }
+  }
 })
 
 test("new workers use explicit selections and follow-ups preserve the existing worker", async () => {

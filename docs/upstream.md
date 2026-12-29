@@ -20,7 +20,7 @@ Use the upstream implementation when it covers the contract. If the minimum supp
 
 - **0.5.0 · subcoordinators.** OpenCode already enforces `experimental.subagent_depth` and delivers reports to the immediate parent. Check for native per-conversation delegation grants and per-parent child limits before extending `src/coordinator.ts`. Retire the hidden lead profile and reservation logic when native controls cover concurrent launches, follow-ups and revocation without granting ordinary workers delegation rights.
 
-- **0.4.0 · per-worker model choice.** Check whether upstream `subagent.model` allows coordinator discretion and exposes a live shortlist with exact IDs and variants. When both land, delete the session-specific model description rewrite and `frontierModels`. Verify with a provider whose release timestamps are zero, a different child model, explicit pins and follow-ups.
+- **0.4.0 · per-worker model choice.** Check whether upstream `subagent.model` allows coordinator discretion and exposes a live catalog with exact IDs and variants. When both land, delete the session-specific model description rewrite and `workerCatalog`. Verify with a provider whose release timestamps are zero, a different child model, explicit pins and follow-ups.
 
 - **2026-12-29 · 2.7.0.** Side threads and raised panels changed the TUI around two patch insertion points. Anchor them to lines shared with 2.4.6. Stock 2.7.0 still lacks embedded transcripts; [PR #66003](https://github.com/anomalyco/opencode/pull/66003) closed without merging.
 
