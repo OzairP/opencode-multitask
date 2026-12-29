@@ -116,13 +116,30 @@ jobs:
           TAG: ${{ needs.verify.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch="upgrade-opencode-$TAG"
-          if [[ -n $(gh pr list --head "$branch" --json number --jq '.[].number') ]]; then exit 0; fi
-          git switch -c "$branch"
+          branch=upgrade-opencode
+          title="chore: update OpenCode to $TAG"
+          number=$(gh pr list --head "$branch" --base "$GITHUB_REF_NAME" --json number --jq '.[0].number // empty')
+          remote=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            if [[ $(git log -1 --format=%ae FETCH_HEAD) != '41898282+github-actions[bot]@users.noreply.github.com' ]]; then
+              echo '::error::Upgrade branch has manual changes; review before regenerating.'
+              exit 1
+            fi
+          fi
           git add package.json upstream.json bun.lock
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "chore: update OpenCode to $TAG"
-          if ! git ls-remote --exit-code --heads origin "$branch"; then git push origin "$branch"; fi
-          gh pr create --head "$branch" --title "chore: update OpenCode to $TAG" --body "[Release](https://github.com/anomalyco/opencode/releases/tag/$TAG) · [Checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          tree=$(git write-tree)
+          parents=(-p HEAD)
+          if [[ -n "$remote" ]]; then parents+=(-p FETCH_HEAD); fi
+          if [[ -z "$remote" || "$tree" != "$(git rev-parse 'FETCH_HEAD^{tree}')" ]]; then
+            commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit-tree "$tree" "${parents[@]}" -m "$title")
+            git push origin "$commit:refs/heads/$branch"
+          fi
+          if [[ -n "$number" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" --silent
+            exit 0
+          fi
+          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "$title" --body "Tracks the latest verified [OpenCode release](https://github.com/anomalyco/opencode/releases). See [compatibility runs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/upstream.yml).
 
           - [ ] Compare the release with [plugin features]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/upstream.md). Record replacements, remaining gaps and code removed.
           - [ ] Bump the bundle version before publishing."

@@ -29,7 +29,7 @@ Verify each architecture on matching hardware before release.
 
 Every pull request runs typechecking, tests and a pinned service smoke test on Linux (`checks.yml`). The macOS `upstream.yml` workflow runs daily, on manual dispatch and on PRs affecting native builds, installation, the launcher or compatibility checks. It tests the minimum and latest services before checking the candidate patch, SDK, packaged plugin and native panel.
 
-A new passing tag gets an upgrade PR from the default branch. Enable **Allow GitHub Actions to create and approve pull requests** under repository Actions settings for automatic PR creation. The workflow never approves or merges PRs.
+Passing releases share one `upgrade-opencode` branch and PR. The workflow updates the title and keeps the discussion and checklist intact. It skips identical trees and stops if the branch tip is a manual commit. Delete the automation branch after merging manual changes. Enable **Allow GitHub Actions to create and approve pull requests** under repository Actions settings for automatic PR creation. The workflow never approves or merges PRs.
 
 Review [what OpenCode can replace](upstream.md) on each upgrade. Add evidence and deletion candidates to the log. Keep the minimum supported service independent of the native build pin.
 
