@@ -41,7 +41,7 @@ Manual upgrade:
 4. Run plugin tests and type checks.
 5. Build and verify the installed archive.
 
-The launcher checks the service version before connection. It does not replace an incompatible running service.
+The launcher upgrades older compatible services to the installed CLI version through OpenCode's managed-service API. It does not replace incompatible or newer services. Verify the transition with `bun script/verify-upgrade.ts /path/to/older/opencode /path/to/newer/opencode`.
 
 ## Third-party notices
 

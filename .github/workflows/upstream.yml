@@ -48,6 +48,7 @@ jobs:
             unzip -oq "$dir"/*.zip -d "$dir"
             bun script/verify-service.ts . "$dir/opencode"
           done
+          bun script/verify-upgrade.ts "$RUNNER_TEMP/v2.3.2/opencode" "$RUNNER_TEMP/$TAG/opencode"
       - name: Check native patch and stage matching SDK versions
         env:
           TAG: ${{ steps.release.outputs.tag }}

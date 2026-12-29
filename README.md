@@ -86,7 +86,7 @@ Both transcript views open the latest 40 messages. With the pane focused, press 
 
 ## Native renderer
 
-`ocm --version` shows the bundled renderer's OpenCode version. When the running service matches, `ocm` enables that renderer automatically. Otherwise it uses the installed `opencode` with the same service. The panel uses the host transcript API when available and displays **native renderer** in its header. Without that API it shows a live text and JSON transcript.
+Run `ocm` directly after updating OpenCode. It starts a missing service or upgrades an older compatible service using the installed `opencode`, without downgrading a newer one. `ocm --version` shows the bundled renderer's OpenCode version. When the resulting service matches, `ocm` enables that renderer automatically. Otherwise it uses the installed `opencode` with the same service. The panel uses the host transcript API when available and displays **native renderer** in its header. Without that API it shows a live text and JSON transcript.
 
 The launcher preserves your current directory and inline CLI preferences. It connects to the existing managed service and uses your credentials and session history.
 
