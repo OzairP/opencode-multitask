@@ -27,6 +27,7 @@ const provider = Bun.serve({
     requests.push(tools)
     const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
     if (delegate) {
+      assert(JSON.stringify(body).includes("go wide first"), "Both coordinator levels should receive research guidance")
       delegated.add(body.model)
       const tool = body.tools?.find(t => t.function.name === "subagent")
       advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")

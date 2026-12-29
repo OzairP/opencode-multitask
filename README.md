@@ -43,6 +43,8 @@ Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is option
 
 **Inherit parent** forces inheritance. A pinned model overrides the coordinator’s choice. Existing conversations retain their setting; switch with `/swarm-model`. Follow-ups preserve the original worker’s model.
 
+Swarm starts broad research with independent sources and perspectives, then targets gaps and conflicting evidence. For debugging it tests competing hypotheses; for implementation it splits independent ownership boundaries. Simple tasks can stay with one agent. In automatic mode the coordinator chooses capability by task and reasoning effort by uncertainty. These are prompt preferences, not fixed worker counts or guaranteed model choices.
+
 ### Subcoordinators
 
 Swarm starts with ordinary subagents only. They do their own work and checks. A subcoordinator can delegate to more subagents. Opt in per conversation with an explicit limit:
