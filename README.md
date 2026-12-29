@@ -63,7 +63,7 @@ Send the follow-up through the main composer. For example: “Ask the worker che
 
 ### Read batch progress
 
-Each worker report wakes the coordinator. **1/3 workers still working** means the coordinator delegated to three distinct workers in this batch and is waiting for one more report. A follow-up to a worker in the same batch keeps the total at three.
+OpenCode wakes the coordinator for native reports and can deliver several together. Swarm names changed assignments, prioritizes blockers and asks for one summary when the batch settles. Replayed notices do not request another summary. This changes reporting, not native inference scheduling. **1/3 workers still working** means one worker still has work outstanding. A follow-up to a worker in the same batch keeps the total at three.
 
 The coordinator can act on a partial result or end its turn and wait for the next report. At **0/3**, all three workers have reported. The plugin asks the coordinator to summarize their results, including any failures or cancellations. The next delegation starts a new batch.
 
