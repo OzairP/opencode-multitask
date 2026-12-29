@@ -5,11 +5,13 @@ import { applySelection } from "./delegation"
 import { createProgress } from "./progress"
 import { Schema } from "effect"
 import { workerCatalog } from "./model-picker"
+import { supervision } from "./supervision"
 
 export default Plugin.define({
   id: "opencode-multitask",
   async setup(context) {
     const coordinator = createCoordinator(context)
+    const links = supervision(context, coordinator)
     const progress = createProgress(context.storage)
     await context.agent.transform(editor => {
       const build = editor.get("build")
@@ -33,7 +35,12 @@ export default Plugin.define({
         ...["general", "explore"].map(resource => ({ action: "subagent", resource, effect: "allow" as const })))
     }))
     const rpc = await context.rpc.register(Multitask, {
-      get: ({ sessionID }) => coordinator.get(sessionID),
+      get: async ({ sessionID }) => ({ ...await coordinator.get(sessionID), supervised: await coordinator.chain(sessionID, "child") }),
+      supervisor: async ({ sessionID }) => ({ sessionID: (await coordinator.link(sessionID, "parent"))?.id ?? "" }),
+      supervise: async ({ sessionID, mode }, call) => {
+        try { return await links.supervise(sessionID, mode) }
+        catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
+      },
       set: async (input, call) => {
         try {
           const settings = await coordinator.set(input)
@@ -98,6 +105,9 @@ export default Plugin.define({
       },
     }))
     await context.session.hook("context", async (event) => {
+      const instruction = event.agent === primary && await links.instructions(event.sessionID)
+      if (instruction) event.system.push({ type: "text", text: instruction })
+      else delete event.tools.swarm_message
       if (event.agent !== lead && await coordinator.isWorker(event.sessionID)) {
         delete event.tools.subagent
         delete event.tools.multitask_stop
@@ -125,5 +135,6 @@ export default Plugin.define({
       const status = await progress.describe(event.sessionID, event.messages)
       if (status) event.system.push({ type: "text", text: status })
     })
+    return links.install()
   },
 })

@@ -9,6 +9,7 @@ export type Worker = {
   activity?: string
   status: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "idle"
   depth: number
+  supervised?: boolean
   lastActivity: number
 }
 
@@ -82,7 +83,8 @@ export function createWorkerActivity() {
   }
 }
 
-export async function loadWorkers(client: OpenCodeClient, sessionID: string, activity?: ReturnType<typeof createWorkerActivity>): Promise<Worker[]> {
+export async function loadWorkers(client: OpenCodeClient, sessionID: string, activity?: ReturnType<typeof createWorkerActivity>, supervised: readonly string[] = []): Promise<Worker[]> {
+  const links = new Map(supervised.map((id, i) => [supervised[i - 1] ?? sessionID, id]))
   async function children(parentID: string, depth = 0): Promise<{ session: SessionInfo; depth: number }[]> {
     const sessions: SessionInfo[] = []
     let cursor: string | undefined
@@ -91,6 +93,8 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string, act
       sessions.push(...page.data)
       cursor = page.cursor.next ?? undefined
     } while (cursor)
+    const linked = links.get(parentID)
+    if (linked) sessions.push({ ...await client.session.get({ sessionID: linked }), parentID })
     // The API sorts by last activity. Keep each sibling group anchored to the composer.
     sessions.sort((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
     return (await Promise.all(sessions.map(async (session) => [
@@ -98,7 +102,7 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string, act
     ]))).flat()
   }
   const [sessions, active, jobs] = await Promise.all([
-    children(sessionID), client.session.active(), client.experimental.job.list({ sessionID, descendants: true }),
+    children(sessionID), client.session.active(), Promise.all([sessionID, ...supervised].map(sessionID => client.experimental.job.list({ sessionID, descendants: true }))).then(pages => pages.flat()),
   ])
   return Promise.all(sessions.map(async ({ session, depth }): Promise<Worker> => {
     const [pending, permissions, forms] = await Promise.all([
@@ -115,6 +119,7 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string, act
     const label = status === "running" && active[session.id] && activity?.get(session.id, session.time.busy)
     return {
       ...(label ? { activity: label } : {}),
+      ...(supervised.includes(session.id) ? { supervised: true } : {}),
       id: session.id, parentID: session.parentID!, agent: session.agent ?? "subagent",
       title: session.title ?? "Untitled task", depth, status,
       lastActivity: Math.max(session.time.busy ?? 0, session.time.idle ?? 0, session.time.updated),
@@ -132,7 +137,7 @@ export function visibleWorkers(workers: readonly Worker[], now: number, selected
   const visible = new Set<string>()
   for (let i = workers.length - 1; i >= 0; i--) {
     const worker = workers[i]
-    if (visible.has(worker.id) || activeWorker(worker) || worker.id === selected || now - worker.lastActivity < rosterTTL) {
+    if (worker.supervised || visible.has(worker.id) || activeWorker(worker) || worker.id === selected || now - worker.lastActivity < rosterTTL) {
       visible.add(worker.id)
       visible.add(worker.parentID)
     }

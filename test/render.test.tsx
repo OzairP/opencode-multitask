@@ -166,8 +166,8 @@ test("plain transcript opens the latest page, browses older history and refreshe
   const context = { theme, ui: {},
     keymap: { layer: (factory: () => KeymapLayer) => layers.push(factory) },
     data: { listen: (listener: Parameters<Context["data"]["listen"]>[0]) => { listeners.push(listener); return () => {} } },
-    client: { message: { list: async ({ cursor, order, limit }: { cursor?: string; order: string; limit: number }) => {
-      expect(order).toBe("desc"); expect(limit).toBe(40); cursors.push(cursor)
+    client: { message: { list: async ({ cursor, order, limit }: { cursor?: string; order?: string; limit: number }) => {
+      expect(order).toBe(cursor ? undefined : "desc"); expect(limit).toBe(40); cursors.push(cursor)
       return cursor ? { data: [first], cursor: {} } : { data: [second], cursor: { next: "page2" } }
     } } },
   } as unknown as Context

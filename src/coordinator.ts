@@ -44,7 +44,37 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
       pages.push(...page.data)
       cursor = page.cursor.next ?? undefined
     } while (cursor)
+    const child = await link(sessionID, "child")
+    if (child) pages.push({ ...child, parentID: sessionID })
     return pages
+  }
+
+  // Both endpoints must agree. A partial write or a copied session cannot grant access.
+  async function link(id: string, direction: "parent" | "child") {
+    const other = await context.storage.get(`${direction}:${id}`)
+    if (typeof other !== "string" || await context.storage.get(`${direction === "parent" ? "child" : "parent"}:${other}`) !== id) return
+    const [source, target] = await Promise.all([id, other].map(sessionID => context.session.get({ sessionID }).catch(error => {
+      if (error?._tag === "SessionNotFoundError") return undefined
+      throw error
+    })))
+    if (!source || !target) return
+    if (source.parentID || target.parentID || source.location.directory !== target.location.directory) return
+    return target
+  }
+
+  async function chain(id: string, direction: "parent" | "child") {
+    const ids: string[] = []
+    for (;;) {
+      const next = await link(ids.at(-1) ?? id, direction)
+      if (!next) return ids
+      if (next.id === id || ids.includes(next.id)) throw new Error("Invalid supervision cycle.")
+      ids.push(next.id)
+    }
+  }
+
+  async function running(connection: OpenCodeClient, sessionID: string) {
+    const roots = [sessionID, ...await chain(sessionID, "child")]
+    return (await Promise.all(roots.map(sessionID => connection.experimental.job.list({ sessionID, descendants: true, status: "running" })))).flat()
   }
 
   async function children(sessionID: string): Promise<SessionInfo[]> {
@@ -120,13 +150,13 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     }
     if (input.maxCoordinators !== undefined || input.capacity !== undefined) {
       const session = await context.session.get({ sessionID: input.sessionID })
-      if (session.parentID) throw new Error("Only a root coordinator can set Swarm limits.")
+      if (session.parentID || (input.capacity !== undefined && await link(input.sessionID, "parent"))) throw new Error("Only a root coordinator can set Swarm limits.")
     }
     if (current.enabled && !next.enabled) {
       const connection = await api()
       const [workers, jobs, active] = await Promise.all([
         children(input.sessionID),
-        connection.experimental.job.list({ sessionID: input.sessionID, descendants: true, status: "running" }),
+        running(connection, input.sessionID),
         connection.session.active(),
       ])
       const pending = await Promise.all(workers.map((worker) => connection.session.inbox.list({ sessionID: worker.id })))
@@ -163,7 +193,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     const ids = [workerID, ...(await children(workerID)).map(child => child.id)]
     const [active, jobs, pending] = await Promise.all([
       connection.session.active(),
-      connection.experimental.job.list({ sessionID, descendants: true, status: "running" }),
+      running(connection, sessionID),
       Promise.all(ids.map(sessionID => connection.session.inbox.list({ sessionID }))),
     ])
     if (ids.some((id, i) => active[id] || pending[i].length) || jobs.some(job => ids.includes(job.sessionID) || (job.kind === "subagent" && ids.includes(job.childSessionID))))
@@ -182,17 +212,18 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
   const tails = new Map<string, Promise<void>>()
   async function admit(parent: string, key: string, target?: string) {
     const owner = await context.session.get({ sessionID: parent })
-    const root = owner.parentID ?? parent
+    const local = owner.parentID ?? parent
+    const root = (await chain(local, "parent")).at(-1) ?? local
     const prior = tails.get(root) ?? Promise.resolve()
     const check = prior.then(async () => {
       const connection = await api()
       const [settings, workers, active, jobs] = await Promise.all([
         get(root), children(root), connection.session.active(),
-        connection.experimental.job.list({ sessionID: root, descendants: true, status: "running" }),
+        running(connection, root),
       ])
       if (!settings.enabled) throw new Error("Swarm is no longer active.")
-      const busy = new Set(workers.filter(worker => active[worker.id] && worker.agent !== lead).map(worker => worker.id))
-      const leads = new Set(workers.filter(worker => worker.agent === lead).map(worker => worker.id))
+      const leads = new Set(workers.filter(worker => worker.agent === lead || worker.agent === primary).map(worker => worker.id))
+      const busy = new Set(workers.filter(worker => active[worker.id] && !leads.has(worker.id)).map(worker => worker.id))
       for (const job of jobs) {
         const id = job.kind === "subagent" ? job.childSessionID : job.sessionID
         if (id !== root && !leads.has(id)) busy.add(id)
@@ -206,7 +237,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     tails.set(root, tail)
     try { await check } finally { if (tails.get(root) === tail) tails.delete(root) }
   }
-  return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume, admit, free: (key: string) => slots.delete(key) }
+  return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume, admit, link, chain, free: (key: string) => slots.delete(key) }
 }
 
 const modelSelection = `Honor explicit user choices and workflow rules first. These preferences apply to new workers only.

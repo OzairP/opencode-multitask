@@ -42,6 +42,7 @@ ocm -s SESSION_ID    # Resume a specific session
 Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is optional for rich worker transcripts. Press **Shift+Tab** to cycle **Build → Swarm → Plan** on the new-session screen or in a conversation. Select Swarm and send your task. OpenCode commits the selection when you submit the prompt. The coordinator can delegate from the first message.
 
 - `/swarm` enables or disables mode for this conversation.
+- `/supervise` opens a context picker in a root Swarm session. `/supervisor` returns to the linked coordinator. Repeating `/supervise` on the same source reopens its existing supervisor.
 - `/swarm-agent` selects the agent for new workers.
 - `/swarm-model` selects **Agent chooses**, **Inherit parent**, or a specific worker model and optional variant.
 - `/swarm-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
@@ -56,6 +57,20 @@ Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is option
 Swarm starts broad research with independent sources and perspectives, then targets gaps and conflicting evidence. For debugging it tests competing hypotheses; for implementation it splits independent ownership boundaries. Simple tasks can stay with one agent. In automatic mode the coordinator chooses capability by task and reasoning effort by uncertainty. These are prompt preferences, not fixed worker counts or guaranteed model choices.
 
 ### Subcoordinators
+
+### Put a coordinator above this session
+
+Choose **Compact** in the picker or run one command directly:
+
+- `/supervise compact` quotes up to three recent user messages, three settled replies and a completed checkpoint if found within the latest 200 messages. No summarization call.
+- `/supervise fork` uses OpenCode's native fork of settled conversation history. The source keeps its running tools and workers.
+- `/supervise new` starts with no conversation history. The supervisor knows which session it supervises.
+
+The new Swarm session uses the same directory, model and session permissions. Give it a broader objective when ready. Until its first turn, reports wait in its inbox. After that, final replies and failures can wake it. The `swarm_message` tool sends steering down one level or escalates a blocker up one level. Ordinary tool activity only updates the UI.
+
+OpenCode 2.7.0 keeps both sessions as roots. Swarm stores the link and includes the original tree in its worker list, stop command and worker budget. Use `/swarm-stop` for a linked subtree. Native parent deletion and interruption do not cascade across the link. Keep both sessions in the same directory and in Swarm mode. Delivery depends on the plugin being active; a service crash before inbox admission can lose a report.
+
+### Delegate new workstreams
 
 Swarm starts with ordinary subagents only. They do their own work and checks. A subcoordinator can delegate to more subagents. Opt in per conversation with an explicit limit:
 

@@ -43,7 +43,7 @@ export default Plugin.define({
         do {
           dirty.delete(id)
           const next = await rpc.get({ sessionID: id }, { location: location(id) })
-          const list = next.enabled ? await loadWorkers(context.client, id, activity) : []
+          const list = next.enabled ? await loadWorkers(context.client, id, activity, next.supervised) : []
           if (disposed) return
           setSettings(id, next)
           setWorkers(id, list)
@@ -78,6 +78,40 @@ export default Plugin.define({
       if (!/^\d+$/.test(value) || Number(value) > maxLeads) throw new Error(`Use /swarm-subcoordinators 0–${maxLeads}`)
       const next = await change({ sessionID: id, maxCoordinators: Number(value) })
       notify(next.maxCoordinators ? `Subcoordinator limit: ${next.maxCoordinators}` : "Subcoordinators off. Existing work continues.")
+    }
+    // A round trip to another session also invalidates a pending picker or RPC.
+    const visit = createMemo(() => ({ id: currentID() }))
+    let pending: ReturnType<typeof visit> | undefined
+    async function switchSession(action: "supervise" | "supervisor", input = "") {
+      const source = visit()
+      const id = source.id
+      if (!id || disposed || pending === source) return
+      pending = source
+      const active = () => !disposed && visit() === source && currentID() === id
+      try {
+        let target: string
+        if (action === "supervisor") {
+          target = (await rpc.supervisor({ sessionID: id }, { location: location(id) })).sessionID
+          if (active() && !target) return notify("This session has no supervisor.")
+        } else {
+          const mode = input.trim() || await context.ui.dialog.select({
+            title: "Supervise this session", current: "compact", options: [
+              { title: "Compact", value: "compact", description: "Use recent excerpts and the latest checkpoint" },
+              { title: "Fork", value: "fork", description: "Copy the conversation" },
+              { title: "New", value: "new", description: "Start with an empty conversation" },
+            ],
+          })
+          if (!mode || !active()) return
+          if (mode !== "compact" && mode !== "fork" && mode !== "new") throw new Error("Use /supervise compact|fork|new")
+          target = (await rpc.supervise({ sessionID: id, mode }, { location: location(id) })).sessionID
+          if (!target) throw new Error("No supervisor session returned.")
+        }
+        if (active()) context.ui.router.navigate({ type: "session", sessionID: target })
+      } catch (error) {
+        if (active()) reportError(error)
+      } finally {
+        if (pending === source) pending = undefined
+      }
     }
     async function pickCapacity() {
       const id = currentID()
@@ -178,6 +212,10 @@ export default Plugin.define({
     const rosterClock = setInterval(() => setNow(Date.now()), 5_000)
 
     context.keymap.layer(() => ({ mode: "global", enabled: () => Boolean(currentID()), commands: [
+      { id: "multitask.supervise", title: "Supervise this session", group: "Swarm", palette: true,
+        slash: { name: "supervise", arguments: true }, run: input => switchSession("supervise", input) },
+      { id: "multitask.supervisor", title: "Return to supervisor", group: "Swarm", palette: true,
+        slash: { name: "supervisor" }, run: () => switchSession("supervisor") },
       { id: "multitask.toggle", title: "Toggle Swarm mode", group: "Swarm", palette: true,
         slash: { name: "swarm" }, run: () => toggle().catch(reportError) },
       { id: "multitask.subcoordinators", title: "Set subcoordinator limit (0–3)", group: "Swarm", palette: true,
@@ -218,7 +256,7 @@ function errorText(error: unknown) {
 }
 
 function role(worker: Worker) {
-  return worker.agent === "mt-subcoordinator" ? "Subcoordinator" : "Subagent"
+  return worker.supervised || worker.agent === "mt-subcoordinator" ? "Subcoordinator" : "Subagent"
 }
 
 function shortModel(label: string) {
@@ -351,7 +389,7 @@ function PagedTrace(props: { context: Context; panel: PanelInput; id: string; na
       try {
         do {
           dirty = false
-          const page = await props.context.client.message.list({ sessionID: id, order: "desc", limit: 40, cursor }, { signal: controller.signal })
+          const page = await props.context.client.message.list({ sessionID: id, limit: 40, ...(cursor ? { cursor } : { order: "desc" }) }, { signal: controller.signal })
           if (!controller.signal.aborted) { setMessages(page.data.toReversed()); setOlderCursor(page.cursor.next ?? undefined); setError("") }
         } while (dirty && !controller.signal.aborted)
       } catch (error) { if (!controller.signal.aborted) setError(errorText(error)) }
