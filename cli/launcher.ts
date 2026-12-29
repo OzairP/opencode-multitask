@@ -5,7 +5,7 @@ import { OpenCode } from "@opencode/client"
 import { discover, ensure, headers, type Endpoint } from "@opencode/client/service"
 import upstream from "../upstream.json"
 
-export const supportedVersions = "^2.3.2"
+export const supportedVersions = `^${upstream.minimumVersion}`
 
 export function selectClient(version: string, native: string | undefined, installed: string | null) {
   requireCompatible(version)

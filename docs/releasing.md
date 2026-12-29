@@ -8,7 +8,7 @@ Install development dependencies, then use the pinned Bun release:
 
 ```sh
 bun install --frozen-lockfile
-npm exec --yes --package=bun@1.4.4 -- bun run package
+npm exec --yes --package="bun@$(jq -r .bun upstream.json)" -- bun run package
 ```
 
 The build fetches the exact upstream commit from `upstream.json`. It applies `patches/native-transcript.patch` in an ignored cache directory.
@@ -20,7 +20,7 @@ The companion executable contains the terminal client. It omits web assets becau
 For an Intel Mac artifact, use:
 
 ```sh
-npm exec --yes --package=bun@1.4.4 -- bun run package --arch=x64
+npm exec --yes --package="bun@$(jq -r .bun upstream.json)" -- bun run package --arch=x64
 ```
 
 Verify each architecture on matching hardware before release.
