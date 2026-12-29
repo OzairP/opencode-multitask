@@ -12,6 +12,9 @@ test("registration preserves JSONC comments and replaces only this plugin", asyn
   expect(next).toContain('"other"')
   expect(next).toContain('"/installed/plugin"')
   expect(next).toContain('"custom": true')
+  expect(next).toContain('"subagent_depth": 2')
+  const custom = '{"experimental":{"subagent_depth":4,"other":true}}'
+  expect(JSON.parse(pluginConfiguration(custom, "/plugin", new Set())).experimental).toEqual({ subagent_depth: 4, other: true })
   expect(next).not.toContain("/previous/plugin")
   expect(pluginConfiguration(next, "/installed/plugin", new Set())).toBe(next)
   expect(() => pluginConfiguration("broken", "/installed/plugin", new Set())).toThrow("configuration")

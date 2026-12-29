@@ -6,7 +6,7 @@ import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
 
 type Entry = string | { package: string; options?: Record<string, unknown> }
 
-function configuration(text: string): { plugins?: Entry[] } {
+function configuration(text: string): { plugins?: Entry[]; experimental?: { subagent_depth?: number } } {
   const errors: ParseError[] = []
   const value = parse(text, errors, { allowTrailingComma: true })
   if (errors.length || !value || typeof value !== "object" || Array.isArray(value) ||
@@ -28,8 +28,11 @@ export function pluginConfiguration(text: string, target: string, previous: Set<
   const first = plugins.findIndex(matches)
   const next = first === -1 ? [...plugins, replacement] : plugins.flatMap((entry, index) =>
     index === first ? [replacement] : matches(entry) ? [] : [entry])
-  if (JSON.stringify(next) === JSON.stringify(plugins)) return text
-  return applyEdits(text, modify(text, ["plugins"], next, { formattingOptions: { tabSize: 2, insertSpaces: true } }))
+  const options = { formattingOptions: { tabSize: 2, insertSpaces: true } }
+  if (JSON.stringify(next) !== JSON.stringify(plugins)) text = applyEdits(text, modify(text, ["plugins"], next, options))
+  if ((config.experimental?.subagent_depth ?? 1) < 2)
+    text = applyEdits(text, modify(text, ["experimental", "subagent_depth"], 2, options))
+  return text
 }
 
 async function optionalText(file: string) {

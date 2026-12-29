@@ -5,6 +5,7 @@ import path from "node:path"
 import { OpenCode } from "@opencode/client"
 import { discover, headers } from "@opencode/client/service"
 import { loadWorkers } from "../src/workers"
+import { pluginConfiguration } from "../cli/install"
 
 // Capture what actually reaches the provider, not just what the plugin tried to register.
 const home = await mkdtemp(path.join(os.tmpdir(), "ocm-service-"))
@@ -16,17 +17,22 @@ const env = {
   XDG_CONFIG_HOME: `${home}/config`, XDG_CACHE_HOME: `${home}/cache`, OPENCODE_DISABLE_AUTOUPDATE: "true",
 }
 const requests: string[][] = []
-let delegated = false
+const delegated = new Set<string>()
+let advertised = false
 const provider = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
-    const body = await request.json() as { tools?: { function: { name: string } }[] }
+    const body = await request.json() as { model: string; tools?: { function: { name: string; description: string } }[] }
     const tools = body.tools?.map(tool => tool.function.name) ?? []
     requests.push(tools)
-    const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated
-    if (delegate) delegated = true
+    const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
+    if (delegate) {
+      delegated.add(body.model)
+      const tool = body.tools?.find(t => t.function.name === "subagent")
+      advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")
+    }
     const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
-      function: { name: "subagent", arguments: JSON.stringify({ agent: "explore", description: "Fixture delegation", prompt: "Reply done" }) },
+      function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
     }] } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
       choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
@@ -38,13 +44,13 @@ function service(action: string) {
   assert.equal(result.exitCode, 0, result.stderr.toString())
 }
 try {
-  await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, JSON.stringify({
-    plugins: [plugin], model: "fixture/fixture", update: "disable",
+  await Bun.write(`${env.XDG_CONFIG_HOME}/opencode/opencode.json`, pluginConfiguration(JSON.stringify({
+    model: "fixture/fixture", update: "disable",
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
-      models: { fixture: { name: "Fixture", capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } } },
+      models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
     } },
-  }))
+  }), plugin, new Set()))
   service("start")
   const endpoint = await discover({ file: `${env.XDG_STATE_HOME}/opencode/service.json` })
   assert(endpoint, "Isolated service not found")
@@ -62,7 +68,16 @@ try {
       await Bun.sleep(100)
     }
   }
-  assert.equal((await rpc("set", { enabled: true })).enabled, true)
+  const agents = (await client.agent.list({ location })).data.filter(agent => !agent.hidden && agent.mode !== "subagent")
+  assert.deepEqual(agents.slice(0, 3).map(agent => agent.name), ["Build", "Swarm", "Plan"])
+  const fresh = await client.session.create({ location, agent: "multitask", title: "New session" })
+  assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, true)
+  await client.session.switchAgent({ sessionID: fresh.id, agent: "plan" })
+  assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, false)
+  await client.session.switchAgent({ sessionID, agent: "multitask" })
+  assert.equal((await rpc("get")).enabled, true)
+  assert.equal((await rpc("get")).maxCoordinators, 0)
+  assert.equal((await rpc("set", { maxCoordinators: 2 })).maxCoordinators, 2)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
   await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })
   assert.equal((await loadWorkers(client, sessionID))[0]?.id, child.id)
@@ -71,11 +86,15 @@ try {
   await client.session.prompt({ sessionID, text: "Reply done" })
   const end = Date.now() + 15000
   for (;;) {
-    const worker = (await client.session.list({ parentID: sessionID })).data.find(item => item.id !== child.id)
+    const lead = (await client.session.list({ parentID: sessionID })).data.find(item => item.agent === "mt-subcoordinator")
+    const worker = lead && (await client.session.list({ parentID: lead.id })).data[0]
     if (worker) {
       assert.equal(worker.agent, "general", "Coordinator selection must override explore")
-      assert.equal(worker.model?.id, "fixture")
-      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, delegation, worker discovery and cancellation passed`)
+      assert(advertised, "Provider must see the frontier model ID and permission to choose it")
+      assert.equal(worker.model?.id, "gpt-99")
+      assert.equal(lead.model?.id, "gpt-99")
+      assert.equal((await loadWorkers(client, sessionID)).find(row => row.id === worker.id)?.depth, 1)
+      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, nested delegation, worker discovery and cancellation passed`)
       break
     }
     assert(Date.now() + 100 < end, `Delegation failed; provider tools: ${JSON.stringify(requests)}`)

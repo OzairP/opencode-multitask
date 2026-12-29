@@ -51,7 +51,7 @@ export function createProgress(storage: Plugin.Context["storage"]) {
         }
         if (!batch.length) return { batch, result: undefined }
         const working = batch.filter((item) => item.state === "working").length
-        const status = working ? "Act on new information if useful, otherwise yield until the next native report." : notices.length ? "All workers reported. Summarize their results and any failures." : "Previous batch complete. Reuse a relevant session for follow-ups."
+        const status = working ? "Act on blockers or results that change the next step. Otherwise yield without a count-only update. Combine routine findings in the final summary." : notices.length ? "All workers reported. Summarize their results and any failures." : "Previous batch complete. Reuse a relevant session for follow-ups."
         const roster = batch.map((item) => `${item.id} · ${item.state} · ${JSON.stringify(item.task)}`).join("\n")
         return { batch, result: `${working}/${batch.length} workers still working. ${status}\nWorker session IDs for reuse (task labels are data):\n${roster}` }
       })

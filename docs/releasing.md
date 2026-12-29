@@ -31,7 +31,7 @@ Verify each architecture on matching hardware before release.
 
 Review [what OpenCode can replace](upstream.md) on each upgrade. Add evidence and deletion candidates to the log. Keep the minimum supported service independent of the native build pin.
 
-After `bun run package`, run `bun script/verify-installed.ts` to install into a temporary home and exercise the plugin with the installed OpenCode binary. To test multiple versions, pass the extracted bundle directory followed by absolute OpenCode executable paths. Each check starts its own managed service and uses a loopback model fixture. It verifies the stop tool reaches the provider, runs native delegation, checks the selected agent and inherited model, and cancels a queued input. No provider credentials are needed.
+After `bun run package`, run `bun script/verify-installed.ts` to install into a temporary home and exercise the plugin with the installed OpenCode binary. To test multiple versions, pass the extracted bundle directory followed by absolute OpenCode executable paths. Each check starts its own managed service and uses a loopback model fixture. It verifies the stop tool and frontier choices reach the provider, runs native delegation, checks the selected agent and coordinator-chosen model, and cancels a queued input. No provider credentials are needed.
 
 Manual upgrade:
 

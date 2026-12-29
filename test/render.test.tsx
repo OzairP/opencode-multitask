@@ -19,20 +19,72 @@ const theme = {
 const worker: Worker = { id: "ses_worker", parentID: "ses_parent", agent: "general", title: "Inspect plugin APIs", modelLabel: "test/chat", status: "running", depth: 0, lastActivity: 0 }
 
 test.each([80, 38])("real workers stack above the composer at width %i", async (width) => {
-  const [workers, setWorkers] = createStore<Worker[]>([worker, { ...worker, id: "ses_second", title: "Check layout", status: "waiting" }])
+  const [workers, setWorkers] = createStore<Worker[]>([{ ...worker, activity: "Reading index.ts" }, { ...worker, id: "ses_second", title: "Check layout", status: "waiting" }])
   const screen = await testRender(() => <WorkerRows context={{ theme } as Context} settings={{ ...defaults, enabled: true }} workers={workers} frame={0}
     choose={() => {}} agent={() => {}} model={() => {}} />, { width, height: 12 })
   try {
+    await screen.renderOnce() // Measure the composer before rendering optional activity.
     await screen.renderOnce()
     const frame = screen.captureCharFrame()
-    expect(frame).toContain("Inherit parent")
-    expect(frame.split("\n").filter((line) => line.includes("general ·"))).toHaveLength(2)
+    expect(frame).not.toContain("Agent chooses")
+    expect(frame).not.toContain("general")
+    expect(frame).toContain("Inspect plugin APIs")
+    if (width === 80) expect(frame).toContain("Inspect plugin APIs · Reading index.ts")
+    else expect(frame).not.toContain("Read")
+    expect(frame.split("\n").find(line => line.includes("Inspect"))).toContain("chat")
     expect(frame).toContain("waiting")
     expect(frame).not.toContain("simulation")
     setWorkers(0, "status", "done")
     await screen.renderOnce()
-    expect(screen.captureCharFrame()).toContain("✓ general")
+    expect(screen.captureCharFrame()).toContain("✓ Inspect")
+    expect(screen.captureCharFrame()).not.toContain("Reading")
     expect(screen.captureCharFrame()).not.toContain("final reply")
+  } finally { await screen.dispose() }
+})
+
+test("tray stays hidden until work arrives, then distinguishes nested assignments and models", async () => {
+  const [workers, setWorkers] = createStore<Worker[]>([])
+  const screen = await testRender(() => <WorkerRows context={{ theme } as Context} settings={defaults} workers={workers} frame={0}
+    choose={() => {}} agent={() => {}} model={() => {}} />, { width: 80, height: 8 })
+  try {
+    await screen.renderOnce()
+    expect(screen.captureCharFrame().trim()).toBe("")
+    setWorkers([
+      { ...worker, agent: "mt-subcoordinator", title: "Investigating latency", modelLabel: "provider/claude-opus-5-6" },
+      { ...worker, id: "ses_leaf", parentID: worker.id, depth: 1, title: "Profiling slow queries", modelLabel: "provider/claude-sonnet-5-6" },
+      { ...worker, id: "ses_review", title: "Comparing baselines", modelLabel: "provider/gpt-6.3-astra#medium" },
+    ])
+    await screen.renderOnce()
+    const frame = screen.captureCharFrame()
+    expect(frame).not.toContain("Coordinator")
+    expect(frame.split("\n").slice(0, 3).map(line => line.split(/  +/)[0])).toEqual([
+      " ┌ ⠋ Comparing baselines", " │ ┌ ⠋ Profiling slow queries", " ├ ⠋ Subcoordinator · Investigating latency",
+    ])
+    expect(frame).toContain("claude-sonnet-5-6")
+  } finally { await screen.dispose() }
+})
+
+test.each([38, 64, 80])("dense tray keeps one row per worker and surfaces offscreen failures at %i columns", async (width) => {
+  const workers = Array.from({ length: 12 }, (_, index): Worker => ({
+    ...worker, id: `ses_${index}`, modelLabel: "gateway/gemini-3.1-pro-preview#high",
+    title: index === 0 ? "Investigate checkout latency" : `Task ${index} profile middleware`,
+    agent: index === 0 ? "mt-subcoordinator" : "general", depth: index === 1 ? 1 : 0,
+    parentID: index === 1 ? "ses_0" : worker.parentID,
+    status: index === 1 ? "waiting" : index === 11 ? "failed" : "running", activity: "Searching middleware.ts",
+  }))
+  const screen = await testRender(() => <WorkerRows context={{ theme } as Context} settings={defaults} workers={workers} frame={0}
+    choose={() => {}} agent={() => {}} model={() => {}} />, { width, height: 12 })
+  try {
+    await screen.renderOnce()
+    await screen.renderOnce()
+    const lines = screen.captureCharFrame().trimEnd().split("\n")
+    expect(lines).toHaveLength(9)
+    expect(lines[0]).toContain("+4 more")
+    expect(lines[0]).toContain("1 failed")
+    expect(lines[0]).toContain("1 waiting")
+    expect(lines[7]).toMatch(/Task 1.*waiting/)
+    expect(lines[8]).toContain("Investig")
+    for (const line of lines) if (line.includes(" · Sear")) expect(line).toContain("Searching middleware.ts")
   } finally { await screen.dispose() }
 })
 
@@ -65,7 +117,7 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
     client: {
       rpc: () => ({
         get: async () => { state.reads++; return state.settings },
-        set: async (input: { enabled: boolean }) => { state.settings = { ...state.settings, enabled: input.enabled }; return state.settings },
+        set: async (input: Partial<typeof defaults>) => { state.settings = { ...state.settings, ...input }; return state.settings },
         events: { on: () => () => {} },
       }),
       session: { list: async () => ({ data: [], cursor: {} }), active: async () => ({}) },
@@ -83,15 +135,24 @@ test("composer commands use persistent mode and reconcile after reconnect", asyn
   try {
     const commands = layers[0]().commands!
     expect(layers[0]().mode).toBe("global")
-    expect(commands.some((command) => command.slash?.name === "mt-demo")).toBe(false)
-    await commands.find((command) => command.slash?.name === "multitask")!.run()
+    expect(commands.some((command) => command.slash?.name === "swarm-demo")).toBe(false)
+    await commands.find((command) => command.slash?.name === "swarm")!.run()
     expect(state.settings.enabled).toBe(true)
-    expect(notices.at(-1)).toContain("Multitask on")
+    expect(notices.at(-1)).toContain("Swarm on")
+    const nested = commands.find(command => command.slash?.name === "swarm-subcoordinators")!
+    await nested.run("2")
+    expect(state.settings.maxCoordinators).toBe(2)
+    await nested.run("4")
+    expect(state.settings.maxCoordinators).toBe(2)
+    await nested.run("0")
+    expect(state.settings.maxCoordinators).toBe(0)
+    await nested.run()
+    expect(state.settings.maxCoordinators).toBe(0)
     const reads = state.reads
     listeners[0]({ details: { type: "server.connected", data: {} } } as Parameters<typeof listeners[0]>[0])
     await Promise.resolve()
     expect(state.reads).toBeGreaterThan(reads)
-    await commands.find((command) => command.slash?.name === "multitask")!.run()
+    await commands.find((command) => command.slash?.name === "swarm")!.run()
     expect(state.settings.enabled).toBe(false)
   } finally { await (await root.cleanup)?.(); root.dispose() }
 })

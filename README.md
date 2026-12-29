@@ -3,19 +3,19 @@
 Live multitask coordination for OpenCode 2.x. The coordinator stays on the left. Real workers appear above its composer.
 
 ```text
-multitask   general ▾   Inherit parent ▾
+multitask   general ▾   Agent chooses ▾
 ⠋ general · Inspect plugin APIs
 ✓ general · Check terminal layout
 ```
 
 ## Use
 
-Install the macOS release once, then run `ocm` from any project:
+Install the macOS release once, then run `opencode` from any project:
 
 ```sh
-tar -xzf opencode-multitask-0.3.0-darwin-arm64.tar.gz
-./opencode-multitask-0.3.0-darwin-arm64/install.sh
-ocm
+tar -xzf opencode-multitask-0.6.1-darwin-arm64.tar.gz
+./opencode-multitask-0.6.1-darwin-arm64/install.sh
+opencode
 ```
 
 Use `darwin-x64` on Intel Macs when a verified Intel release is available. Install OpenCode 2.3.2 or a later stable 2.x release. Patch and minor updates do not require reinstalling `ocm`.
@@ -29,15 +29,32 @@ ocm ~/code/project   # Open another project
 ocm -s SESSION_ID    # Resume a specific session
 ```
 
-Run `/multitask`, then send your task through the main composer. The coordinator can delegate independent tasks through OpenCode's native subagent tool.
+Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is optional for rich worker transcripts. Press **Shift+Tab** to cycle **Build → Swarm → Plan** on the new-session screen or in a conversation. Select Swarm and send your task. OpenCode commits the selection when you submit the prompt. The coordinator can delegate from the first message.
 
-- `/multitask` or `/mt` enables or disables mode for this conversation.
-- `/mt-agent` selects the agent for new workers.
-- `/mt-model` selects a model and optional variant from OpenCode’s current chat catalog. “Inherit parent” stays first, followed by your frequent and recent worker picks across sessions, then unpicked models newest first.
-- `/mt-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
-- `/mt-stop` selects a worker to stop. You can also ask the coordinator to stop one.
+- `/swarm` enables or disables mode for this conversation.
+- `/swarm-agent` selects the agent for new workers.
+- `/swarm-model` selects **Agent chooses**, **Inherit parent**, or a specific worker model and optional variant.
+- `/swarm-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
+- `/swarm-stop` selects a worker to stop. You can also ask the coordinator to stop one.
 
-The selected agent and model are explicit choices. **Inherit parent** uses the coordinator's model and variant at delegation time. Existing workers keep their settings when you send follow-ups.
+**Agent chooses** is the default for new conversations. The coordinator sees a live shortlist of frontier model IDs and variants and can choose any enabled, tool-capable chat model per task. The shortlist groups common families by version, not benchmark scores. If the coordinator omits the model, the worker inherits the parent model and variant.
+
+**Inherit parent** forces inheritance. A pinned model overrides the coordinator’s choice. Existing conversations retain their setting; switch with `/swarm-model`. Follow-ups preserve the original worker’s model.
+
+### Subcoordinators
+
+Swarm starts with ordinary subagents only. They do their own work and checks. A subcoordinator can delegate to more subagents. Opt in per conversation with an explicit limit:
+
+```text
+/swarm-subcoordinators 2    Limit this conversation to two leads
+/swarm-subcoordinators 0    Disable further delegation by leads
+```
+
+The installer sets OpenCode’s global nesting depth to at least two. Try: “Give a subcoordinator the API review. Let it split the review across workers and bring me one summary.”
+
+Each lead can create up to three workers, for nine nested workers total. Completed sessions count toward both limits. Leads cannot create other leads. Follow-ups reuse the same slots. Leads follow `/swarm-model` and use `general` or `explore` workers. The cap excludes ordinary root workers.
+
+Lowering the limit does not cancel existing work. Use `/swarm-stop` on a lead to interrupt its subtree.
 
 ### Follow up with a worker
 
@@ -49,15 +66,17 @@ Each worker report wakes the coordinator. **1/3 workers still working** means th
 
 The coordinator can act on a partial result or end its turn and wait for the next report. At **0/3**, all three workers have reported. The plugin asks the coordinator to summarize their results, including any failures or cancellations. The next delegation starts a new batch.
 
-Mode starts off in each conversation. Settings persist across TUI restarts. Reconnect restores worker rows from server records. Exit waits until workers have no active or pending work.
+OpenCode remembers the session agent. Reconnect restores worker rows from server records. `/swarm` checks for pending work before exiting. Switching agents with Shift+Tab does not cancel running workers.
 
 ## Worker view
+
+At 64 columns or wider, a running assignment can show its current tool activity, such as `Running bun test` or `Reading file`. The tray uses live events, so after reconnecting it waits for the next tool call. When calls overlap, the latest active call is shown. Full commands and paths stay out of the tray.
 
 The pane opens only when you select a worker. It shows the actual prompts, assistant output, tool calls, and results.
 
 The pane is read-only. Use **Ctrl+X, Right** to focus it and **Ctrl+X, Left** to return to the coordinator. Scroll with the mouse or **↑/↓**, **J/K**, **Page Up/Down**, **Home/End**. Press **Escape** to close it or **F** to expand it. Narrow terminals use fullscreen.
 
-Rows distinguish queued, running, waiting, done, failed, cancelled, and idle workers. Inactive rows drop off the composer after five minutes. A worker with pending work or an open trace stays visible. Use `/mt-trace` to reopen an older worker; sending it another task brings its row back. Native permission and question dialogs appear in the coordinator view.
+The worker tree grows up from the composer. Each row shows the assignment, model and variant. Indented workers appear above the subcoordinator who assigned them. The coordinator’s model stays below the composer. Only overrides for new workers appear above the tree. Rows distinguish queued, running, waiting, done, failed, cancelled, and idle workers. Inactive rows drop off the composer after five minutes. A worker with pending work or an open trace stays visible. Use `/swarm-trace` to reopen an older worker; sending it another task brings its row back. Native permission and question dialogs appear in the coordinator view.
 
 Both transcript views open the latest 40 messages. With the pane focused, press `[` for the previous 40 messages or `]` for the next 40. Click **Latest** to return to live output.
 
@@ -115,7 +134,7 @@ Mode applies per conversation across all projects where the plugin loads. The se
 - The local background service provides job and inbox reads omitted from the server plugin SDK. Standalone servers are not supported.
 - Stop cancels pending inputs and interrupts native session execution. Detached background jobs follow OpenCode's own lifecycle.
 
-Disable multitask mode before uninstalling the server plugin so it removes its instruction entry.
+Select Build before uninstalling the plugin from a Swarm session.
 
 To remove the installed bundle, remove its plugin entry from the global configuration. Then remove `~/.local/bin/ocm` and `~/.local/share/opencode-multitask`.
 

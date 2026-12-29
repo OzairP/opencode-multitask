@@ -1,7 +1,10 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import { Schema } from "effect"
 
+export const maxLeads = 3
+const limit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxLeads }))
 export const Settings = Schema.Struct({
+  maxCoordinators: Schema.optionalKey(limit),
   enabled: Schema.Boolean,
   agent: Schema.String,
   model: Schema.String,
@@ -9,6 +12,7 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type
 
 export const SettingsChange = Schema.Struct({
+  maxCoordinators: Schema.optionalKey(limit),
   sessionID: Schema.String,
   enabled: Schema.optionalKey(Schema.Boolean),
   agent: Schema.optionalKey(Schema.String),
@@ -39,4 +43,4 @@ export const Multitask = Rpc.define({
   },
 })
 
-export const defaults: Settings = { enabled: false, agent: "general", model: "inherit" }
+export const defaults: Settings = { enabled: false, agent: "general", model: "auto", maxCoordinators: 0 }
