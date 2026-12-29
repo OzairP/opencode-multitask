@@ -16,6 +16,7 @@ function fixture() {
     ["ses_other", { id: "ses_other", time: { created: 1, updated: 1 } }],
   ])
   const context = {
+    app: { version: "2.7.0" }, event: { subscribe: async function* () {} },
     storage: { get: async (key: string) => values.get(key), set: async (key: string, value: unknown) => { values.set(key, value) } },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions.get(sessionID),
@@ -45,6 +46,22 @@ function fixture() {
   } as unknown as OpenCodeClient
   return { context, client, values, instructions, sessions, pending, interrupted, cancelled }
 }
+
+test("linked roots share capacity across plugin restarts and require reciprocal ownership", async () => {
+  const { context, client, sessions, values } = fixture()
+  for (const id of ["ses_parent", "ses_other"]) Object.assign(sessions.get(id)!, { agent: "multitask", location: { directory: "/project" } })
+  values.set("child:ses_parent", "ses_other")
+  const root = createCoordinator(context, client)
+  expect(await root.chain("ses_parent", "child")).toEqual([])
+  values.set("parent:ses_other", "ses_parent")
+  await root.set({ sessionID: "ses_parent", capacity: 1 })
+  sessions.set("ses_busy", { id: "ses_busy", parentID: "ses_other", agent: "general", time: { created: 1, updated: 2, busy: 2 } })
+  const restored = createCoordinator(context, client)
+  await expect(restored.admit("ses_parent", "first")).rejects.toThrow("capacity")
+  await expect(restored.admit("ses_other", "second")).rejects.toThrow("capacity")
+  await expect(restored.set({ sessionID: "ses_other", capacity: 2 })).rejects.toThrow("root")
+  expect((await restored.stop("ses_parent", "ses_other")).stopped).toEqual(["ses_other", "ses_busy"])
+})
 
 test("subcoordination requires explicit root opt-in and respects a persistent cap", async () => {
   const state = fixture()

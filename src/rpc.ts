@@ -5,6 +5,7 @@ export const maxLeads = 3
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxLeads }))
 const capacity = Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })))
 export const Settings = Schema.Struct({
+  supervised: Schema.optionalKey(Schema.Array(Schema.String)),
   capacity,
   maxCoordinators: Schema.optionalKey(limit),
   enabled: Schema.Boolean,
@@ -26,6 +27,15 @@ export type SettingsChange = typeof SettingsChange.Type
 export const Multitask = Rpc.define({
   id: "opencode.multitask",
   methods: {
+    supervise: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String, mode: Schema.Literals(["compact", "fork", "new"]) })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
+      errors: { rejected: Schema.toStandardSchemaV1(Schema.Struct({})) },
+    },
+    supervisor: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
+    },
     get: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
       output: Schema.toStandardSchemaV1(Settings),

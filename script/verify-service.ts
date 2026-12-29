@@ -18,12 +18,21 @@ const env = {
 }
 const requests: string[][] = []
 const delegated = new Set<string>()
+let steering = false
+let handoffSeen = false
+let resultSeen = false
 const provider = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
     const body = await request.json() as { model: string; tools?: { function: { name: string; description: string } }[] }
     const tools = body.tools?.map(tool => tool.function.name) ?? []
     requests.push(tools)
+    if (tools.includes("swarm_message") && JSON.stringify(body).includes("Inspect handoff")) {
+      handoffSeen ||= JSON.stringify(body).includes("Original objective")
+      resultSeen ||= JSON.stringify(body).includes("Swarm result from")
+    }
+    const steer = steering && tools.includes("swarm_message") && JSON.stringify(body).includes("Inspect handoff")
+    if (steer) steering = false
     const delegate = tools.includes("multitask_stop") && tools.includes("subagent") && !delegated.has(body.model)
     if (delegate) {
       assert(JSON.stringify(body).includes("go wide first"), "Both coordinator levels should receive research guidance")
@@ -37,7 +46,9 @@ const provider = Bun.serve({
       assert(!JSON.stringify(tool).includes("NEVER set this"), "Native restriction conflicts with auto selection")
       delegated.add(body.model)
     }
-    const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
+    const delta = steer ? { role: "assistant", tool_calls: [{ index: 0, id: "call_steer", type: "function",
+      function: { name: "swarm_message", arguments: JSON.stringify({ direction: "child", text: "Verify original work" }) },
+    }] } : delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
       function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: body.model === "fixture" ? "fixture/gpt-6.3-astra" : "fixture/gpt-6-luna", description: "Fixture delegation", prompt: "Reply done" }) },
     }] } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
@@ -60,20 +71,23 @@ try {
   service("start")
   const endpoint = await discover({ file: `${env.XDG_STATE_HOME}/opencode/service.json` })
   assert(endpoint, "Isolated service not found")
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) })
+  let client = OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) })
   const location = { directory: home }
   const { id: sessionID } = await client.session.create({ location, title: "Coordinator", model: { providerID: "fixture", id: "fixture" },
     permissions: [{ action: "subagent", resource: "*", effect: "allow" }] })
   const rpc = async (method: string, input = {}) => (await client.rpc.call({
     location, rpcID: "opencode.multitask", method, input: { sessionID, ...input },
   })).output
-  const deadline = Date.now() + 20000
-  for (;;) {
-    try { await rpc("get"); break } catch (error) {
-      if (Date.now() > deadline) throw error
-      await Bun.sleep(100)
+  async function ready() {
+    const deadline = Date.now() + 20000
+    for (;;) {
+      try { await rpc("get"); return } catch (error) {
+        if (Date.now() > deadline) throw error
+        await Bun.sleep(100)
+      }
     }
   }
+  await ready()
   const agents = (await client.agent.list({ location })).data.filter(agent => !agent.hidden && agent.mode !== "subagent")
   assert.deepEqual(agents.slice(0, 3).map(agent => agent.name), ["Build", "Swarm", "Plan"])
   const fresh = await client.session.create({ location, agent: "multitask", title: "New session" })
@@ -105,6 +119,62 @@ try {
     }
     assert(Date.now() + 100 < end, `Delegation failed; provider tools: ${JSON.stringify(requests)}`)
     await Bun.sleep(100)
+  }
+  if (Bun.semver.satisfies((await client.server.info()).version, ">=2.7.0")) {
+    const source = await client.session.create({ location, agent: "multitask", title: "Supervised work", model: { providerID: "fixture", id: "fixture" },
+      permissions: [{ action: "subagent", resource: "*", effect: "allow" }] })
+    const waitIdle = async (id: string) => {
+      const deadline = Date.now() + 12000
+      while ((await client.session.active())[id] || (await client.session.inbox.list({ sessionID: id })).length) {
+        assert(Date.now() < deadline, `Session ${id} did not settle`)
+        await Bun.sleep(50)
+      }
+    }
+    await client.session.prompt({ sessionID: source.id, text: "Original objective" })
+    await waitIdle(source.id)
+    const { sessionID: parent } = await rpc("supervise", { sessionID: source.id, mode: "compact" })
+    assert.equal((await rpc("supervisor", { sessionID: source.id })).sessionID, parent)
+    assert.equal((await rpc("supervise", { sessionID: source.id, mode: "new" })).sessionID, parent)
+    const links = (await rpc("get", { sessionID: parent })).supervised
+    assert.deepEqual(links, [source.id])
+    assert.equal((await loadWorkers(client, parent, undefined, links))[0].parentID, parent)
+    await client.session.prompt({ sessionID: source.id, text: "Finish work" })
+    await waitIdle(source.id)
+    assert.equal((await client.session.inbox.list({ sessionID: parent })).length, 1, "Result should wait for first supervisor prompt")
+    assert.equal((await client.message.list({ sessionID: parent, type: "assistant" })).data.length, 0)
+    service("stop")
+    service("start")
+    const restarted = await discover({ file: `${env.XDG_STATE_HOME}/opencode/service.json` })
+    assert(restarted)
+    client = OpenCode.make({ baseUrl: restarted.url, headers: headers(restarted) })
+    await ready()
+    assert.equal((await rpc("supervisor", { sessionID: source.id })).sessionID, parent)
+    assert.equal((await client.session.inbox.list({ sessionID: parent })).length, 1)
+    steering = true
+    await client.session.prompt({ sessionID: parent, text: "Inspect handoff" })
+    await waitIdle(parent)
+    assert(handoffSeen && resultSeen, "Supervisor must receive both handoff and result")
+    await waitIdle(source.id)
+    await waitIdle(parent)
+    assert(JSON.stringify((await client.message.list({ sessionID: source.id, type: "synthetic" })).data).includes("Verify original work"), "Steering must reach source")
+    assert.equal((await client.message.list({ sessionID: parent, type: "synthetic" })).data.filter(m => m.type === "synthetic" && m.text.includes("Swarm result from")).length, 2)
+    const { sessionID: fork } = await rpc("supervise", { sessionID: parent, mode: "fork" })
+    assert.equal((await client.session.get({ sessionID: fork })).fork?.sessionID, parent)
+    const { sessionID: empty } = await rpc("supervise", { sessionID: fork, mode: "new" })
+    assert.deepEqual((await rpc("get", { sessionID: empty })).supervised, [fork, parent, source.id])
+    assert.equal((await client.message.list({ sessionID: empty, type: "user" })).data.length, 0)
+    const nested = await client.session.create({ parentID: source.id, agent: "general" })
+    await client.session.prompt({ sessionID: nested.id, text: "Never run", resume: false })
+    assert((await rpc("stop", { sessionID: empty, workerID: source.id })).stopped.includes(nested.id))
+    assert.equal((await client.session.inbox.list({ sessionID: nested.id })).length, 0)
+    await client.session.remove({ sessionID: empty })
+    const until = Date.now() + 3000
+    while (true) {
+      try { if (!(await rpc("supervisor", { sessionID: fork })).sessionID) break } catch (error) { if (Date.now() > until) throw error }
+      assert(Date.now() < until, "Deleted supervisor still linked")
+      await Bun.sleep(50)
+    }
+    console.log("Supervision: compact, fork, new, steering, deferred delivery, subtree stop and deletion passed")
   }
 } finally {
   provider.stop(true)
