@@ -31,7 +31,7 @@ test("installation is independent of its archive directory and preserves unrelat
     await writeFile(path.join(source, "ocm"), "launcher")
     await writeFile(path.join(source, "native/opencode"), "client")
     await writeFile(path.join(source, "plugin/package.json"), JSON.stringify({ name: "opencode-multitask" }))
-    await writeFile(path.join(source, "manifest.json"), JSON.stringify({ name: "opencode-multitask", version: "0.1.0", platform: `darwin-${process.arch}`, files: {} }))
+    await writeFile(path.join(source, "manifest.json"), JSON.stringify({ name: "opencode-multitask", version: "0.1.0", platform: `${process.platform}-${process.arch}`, files: {} }))
     const env = { HOME: home, PATH: path.join(home, ".local/bin") }
     const installed = await installBundle(source, env)
     expect(await readlink(path.join(home, ".local/bin/ocm"))).toBe(path.join(installed.directory, "ocm"))

@@ -1,0 +1,30 @@
+name: Pull request checks
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: echo "BUN_VERSION=$(jq -er .bun upstream.json)" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - name: Exercise the pinned OpenCode service
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=opencode-linux-x64.tar.gz
+          gh release download "v$(jq -er .version upstream.json)" -R anomalyco/opencode -p "$archive" -D "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          bun script/verify-service.ts . "$RUNNER_TEMP/opencode"
