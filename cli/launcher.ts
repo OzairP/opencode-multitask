@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { OpenCode } from "@opencode/client"
-import { discover, headers } from "@opencode/client/service"
+import { discover, ensure, headers, type Endpoint } from "@opencode/client/service"
 import upstream from "../upstream.json"
 
 export const supportedVersions = "^2.3.2"
@@ -43,22 +43,46 @@ export function requireCompatible(version: string) {
     throw new Error(`This ocm bundle requires OpenCode ${supportedVersions}; found ${version || "an unknown version"}. Install a compatible OpenCode or ocm bundle.`)
 }
 
+async function serviceVersion(endpoint: Endpoint) {
+  const { version } = await OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) }).server.info()
+  requireCompatible(version)
+  return version
+}
+
+function cli(installed: string, ...args: string[]) {
+  const result = Bun.spawnSync([installed, ...args], { stdout: "pipe", stderr: "pipe" })
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString().trim() || `opencode ${args.join(" ")} failed`)
+  return result.stdout.toString().trim()
+}
+
+export async function managedService(installed: string | null) {
+  const current = await discover()
+  if (!installed) {
+    if (!current) throw new Error(`Install OpenCode ${supportedVersions}, then run ocm again: https://opencode.ai/docs/cli`)
+    return { endpoint: current, version: await serviceVersion(current) }
+  }
+  const version = cli(installed, "--version").replace(/^opencode v?/, "")
+  requireCompatible(version)
+  if (current) {
+    const running = await serviceVersion(current)
+    if (Bun.semver.order(running, version) >= 0) return { endpoint: current, version: running }
+  }
+
+  // Match the CLI's managed-service startup, including saved environment and PTY handoff.
+  const { XDG_STATE_HOME: _, ...env } = JSON.parse(cli(installed, "service", "get", "env"))
+  // Only replace older supported services. If an incompatible owner wins a race,
+  // leave it running and reject it in serviceVersion instead of replacing it.
+  const endpoint = await ensure({ command: [installed, "serve", "--service"], env,
+    version: actual => !Bun.semver.satisfies(actual, supportedVersions) || Bun.semver.order(actual, version) >= 0 })
+  return { endpoint, version: await serviceVersion(endpoint) }
+}
+
 export async function launch(args: string[], root: string) {
   launchArguments(args, "")
   const native = path.join(root, "native", "opencode")
   const installed = Bun.which("opencode")
-  let endpoint = await discover()
-  if (!endpoint) {
-    if (!installed) throw new Error(`Install OpenCode ${supportedVersions}, then run ocm again: https://opencode.ai/docs/cli`)
-    const version = Bun.spawnSync([installed, "--version"], { stdout: "pipe", stderr: "pipe" })
-    requireCompatible(version.stdout.toString().trim().replace(/^opencode v?/, ""))
-    const started = Bun.spawnSync([installed, "service", "start"], { stdout: "pipe", stderr: "pipe" })
-    if (started.exitCode) throw new Error(started.stderr.toString() || "Could not start the OpenCode service.")
-    endpoint = await discover()
-    if (!endpoint) throw new Error("The OpenCode service did not become available. Run opencode service status.")
-  }
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: headers(endpoint) })
-  const { executable, patched } = selectClient((await client.server.info()).version, existsSync(native) ? native : undefined, installed)
+  const { endpoint, version } = await managedService(installed)
+  const { executable, patched } = selectClient(version, existsSync(native) ? native : undefined, installed)
   const password = endpoint.auth?.password
   const child = spawn(executable, launchArguments(args, endpoint.url), {
     cwd: process.cwd(), stdio: "inherit",
