@@ -36,6 +36,7 @@ Use your usual `opencode` command. Swarm is a conversation mode; `ocm` is option
 - `/swarm-model` selects **Agent chooses**, **Inherit parent**, or a specific worker model and optional variant.
 - `/swarm-trace` or **Ctrl+X, V** opens the worker selector. You can also click a row.
 - `/swarm-stop` selects a worker to stop. You can also ask the coordinator to stop one.
+- `/swarm-resume` continues a failed or interrupted worker in its own session with the same model. OpenCode handles transient provider retries. Recovery requires explicit selection and checks the subtree for running work and pending messages. The worker must reconcile external jobs before continuing; detached processes are not discoverable through OpenCode alone.
 
 **Agent chooses** is the default for new conversations. The coordinator sees a live shortlist of frontier model IDs and variants and can choose any enabled, tool-capable chat model per task. The shortlist groups common families by version, not benchmark scores. If the coordinator omits the model, the worker inherits the parent model and variant.
 

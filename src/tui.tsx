@@ -120,6 +120,20 @@ export default Plugin.define({
       })) })
       if (value) choose(value)
     }
+    async function resumeWorker() {
+      const id = currentID()
+      if (!id) return
+      await refresh(id)
+      const eligible = workers[id]?.filter(worker => worker.status === "failed" || worker.status === "cancelled") ?? []
+      if (!eligible.length) return notify("No failed or interrupted workers.")
+      const workerID = await context.ui.dialog.select({ title: "Resume in the same session", options: eligible.map(worker => ({
+        title: worker.title, value: worker.id, description: `${worker.status} · ${worker.modelLabel}`,
+      })) })
+      if (!workerID) return
+      await rpc.resume({ sessionID: id, workerID }, { location: location(id) })
+      await refresh(id)
+      notify("Recovery requested.")
+    }
     async function stopWorker() {
       const id = currentID()
       if (!id) return
@@ -166,6 +180,8 @@ export default Plugin.define({
         slash: { name: "swarm-agent" }, run: () => pickAgent().catch(reportError) },
       { id: "multitask.model", title: "Choose worker model", group: "Swarm", palette: true,
         slash: { name: "swarm-model" }, run: () => pickModel().catch(reportError) },
+      { id: "multitask.resume", title: "Resume a failed or interrupted worker", group: "Swarm", palette: true,
+        slash: { name: "swarm-resume" }, run: () => resumeWorker().catch(reportError) },
       { id: "multitask.stop", title: "Stop a worker", group: "Swarm", palette: true,
         slash: { name: "swarm-stop" }, run: () => stopWorker().catch(reportError) },
     ] }))

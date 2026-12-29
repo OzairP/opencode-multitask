@@ -41,6 +41,13 @@ export default Plugin.define({
           return settings
         } catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
       },
+      resume: async ({ sessionID, workerID }, call) => {
+        try {
+          const {parent, task} = await coordinator.resume(sessionID, workerID)
+          await progress.dispatch(parent, workerID, task)
+          return true
+        } catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
+      },
       stop: async ({ sessionID, workerID }, call) => {
         try { return await coordinator.stop(sessionID, workerID) }
         catch (error) { return call.error("rejected", error instanceof Error ? error.message : String(error), {}) }
