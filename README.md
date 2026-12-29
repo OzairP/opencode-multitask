@@ -144,6 +144,8 @@ To remove the installed bundle, remove its plugin entry from the global configur
 
 ## Development
 
+Use the [routing evaluation](docs/routing-evaluation.md) to compare automatic selection with inheritance on matched research and engineering tasks.
+
 ```sh
 bun install
 bun run test
