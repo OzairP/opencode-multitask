@@ -1,11 +1,21 @@
-import { bundleRoot, launch, supportedVersions } from "./launcher"
+import { bundleRoot, interactive, launch, stockBinary, supportedVersions } from "./launcher"
 import pkg from "../package.json"
 import upstream from "../upstream.json"
 import { installBundle } from "./install"
 
 const args = process.argv.slice(2)
 try {
-  if (args[0] === "install") {
+  if (args[0] === "--ocm-transparent") {
+    args.shift()
+    const installed = stockBinary()
+    if (!installed || !process.env.OCM_STOCK_BINARY) throw new Error("Missing stock OpenCode path.")
+    if (!interactive(args)) {
+      if (!process.execve) throw new Error("This Bun runtime lacks execve support.")
+      delete process.env.OCM_STOCK_BINARY
+      process.execve(installed, [installed, ...args], process.env)
+    }
+    process.exitCode = await launch(args, bundleRoot(), installed)
+  } else if (args[0] === "install") {
     const result = await installBundle(bundleRoot())
     console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nOpen opencode and select Swarm with Shift+Tab or /swarm. Use ocm for native transcripts.`)
     if (!result.onPath) console.log(`Add this directory to PATH: ${result.command.slice(0, result.command.lastIndexOf("/"))}`)
