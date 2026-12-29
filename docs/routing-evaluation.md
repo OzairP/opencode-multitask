@@ -4,7 +4,7 @@ Use fresh sessions on the same OpenCode version, frozen repository, source corpu
 
 - `baseline`: worker-order release 0.7.2, automatic model selection.
 - `strategy`: first routing PR, automatic selection, original shortlist.
-- `catalog`: second routing PR, automatic selection with task-fit examples.
+- `catalog`: second routing PR, automatic selection with version-aware prompt preferences and the full eligible catalog. Record whether the catalog fell back to on-demand discovery. This arm changes both guidance and visibility; do not attribute a difference to either alone.
 - `inherit`: same revision as catalog, `/swarm-model` → Inherit parent.
 
 ## Workloads
