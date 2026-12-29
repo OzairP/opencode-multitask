@@ -3,46 +3,47 @@ import type { ModelInfo } from "@opencode/client"
 export const modelKey = (model: ModelInfo) => `${model.providerID}/${model.id}`
 export const workerModel = (model: ModelInfo) => model.enabled && model.capabilities.tools && (!model.type || model.type === "chat")
 
-// Task-fit suggestions, not measured rankings. Compare versions only within a family.
+// Only assign task hints to recognized families. Other routes remain unranked.
 const roles = [
-  ["Bounded retrieval and extraction", [/^gpt-.*-(luna|mini|nano)$/, /^claude-haiku-/, /^gemini-.*-flash$/, /^gemini-.*-flash-lite$/]],
-  ["Implementation and interpretation", [/^gpt-.*-sol$/, /^claude-sonnet-/]],
-  ["Complex reasoning and synthesis", [/^gpt-.*-astra$/, /^claude-opus-/]],
-  ["Other families", [/^gpt-[\d.]+$/, /^gemini-[\d.]+-argon$/, /^gemini-[\d.]+-carbon$/, /^claude-mythos-/, /^claude-fable-/]],
+  ["Bounded retrieval and extraction", ["gpt-luna", "gpt-mini", "gpt-nano", "claude-haiku", "gemini-flash", "gemini-flash-lite"]],
+  ["Implementation and interpretation", ["gpt-sol", "claude-sonnet"]],
+  ["Complex reasoning and synthesis", ["gpt-astra", "claude-opus"]],
 ] as const
+const numeric = new Intl.Collator("en", { numeric: true })
 
 export function modelExamples(models: ModelInfo[]) {
-  const leaf = (model: ModelInfo) => model.id.split("/").at(-1)!
-  const version = (model: ModelInfo) => leaf(model).match(/\d+(?:[.-]\d+)*/)?.[0].replaceAll("-", ".") ?? ""
-  const order = new Intl.Collator("en", { numeric: true })
-  const available = rankedModels(models, {}).filter(model =>
-    !/-(cyber|healthcare|law|low|medium|high|xhigh|max)(-|$)/.test(leaf(model)))
+  const latest = new Map<string, { model: ModelInfo; version: string }>()
+  for (const model of models) {
+    if (!workerModel(model) || model.status === "deprecated") continue
+    const leaf = model.id.split("/").at(-1)!
+    if (/(^|[-_.])(cyber|healthcare|law|codex|embedding|low|medium|high|xhigh|max)([-_.]|$)/i.test(leaf)) continue
+    const tag = leaf.match(/-\d+(?:[.-]\d+)*(?=-|$)/)?.[0] ?? ""
+    const family = leaf.replace(tag, "")
+    const version = tag.slice(1).replaceAll("-", ".")
+    const current = latest.get(family)
+    // Never merge variants from different providers into a fictitious route.
+    if (current) {
+      const preference = numeric.compare(version, current.version) ||
+        model.variants.length - current.model.variants.length || model.time.released - current.model.time.released ||
+        modelKey(current.model).localeCompare(modelKey(model))
+      if (preference <= 0) continue
+    }
+    latest.set(family, { model, version })
+  }
   const lines: string[] = []
-  const used = new Set<string>()
-  function add(role: string, picks: ModelInfo[]) {
-    if (!picks.length) return
-    lines.push(`${role}:`)
-    for (const model of picks) {
-      const variants = model.variants.map(v => v.id).join(", ")
-      lines.push(variants ? `${modelKey(model)} (${variants})` : modelKey(model))
-    }
-  }
-  for (const [role, families] of roles) {
-    const picks: ModelInfo[] = []
+  function add(role: string, families: readonly string[]) {
+    const picks: string[] = []
     for (const family of families) {
-      const candidates = available.filter(model => family.test(leaf(model)))
-      for (const model of candidates) used.add(leaf(model))
-      const latest = candidates.sort((a, b) => order.compare(version(b), version(a)))[0]
-      if (latest) picks.push(latest)
+      const model = latest.get(family)?.model
+      if (!model) continue
+      latest.delete(family)
+      const variants = model.variants.map(v => v.id).join(", ")
+      picks.push(variants ? `${modelKey(model)} (${variants})` : modelKey(model))
     }
-    add(role, picks)
+    if (picks.length) lines.push(`${role}:`, ...picks)
   }
-  const others = available.filter(model => {
-    if (used.has(leaf(model))) return false
-    used.add(leaf(model))
-    return true
-  })
-  add("Additional examples", others.slice(0, lines.length ? 3 : 6))
+  for (const [role, families] of roles) add(role, families)
+  add("Additional examples", [...latest.keys()].sort(numeric.compare).slice(0, 6))
   return lines.join("\n")
 }
 
