@@ -193,15 +193,12 @@ index 8d1314677dde4e06e5fecade70085c16d8abd78c..c2c30e8c5413204897d8623150654686
  import { useLocation } from "../../context/location"
  import { Slot } from "../../plugin/render"
  import { usePlugin } from "../../plugin/context"
-@@ -109,6 +110,8 @@ import {
+@@ -109,3 +110,5 @@ import {
    cacheReuseDrop,
    completeGroupBoundary,
-   createSessionRows,
 +  reduceSessionRows,
 +  rowKey,
-   messageBoundaryIDs,
-   resolvePart,
-   sessionRowID,
+   createSessionRows,
 @@ -1470,7 +1473,9 @@ export function Session(props: {
        },
        run: () => {
@@ -512,14 +509,12 @@ index 89e43576b26788d530b8cc919e88386f44e97bad..40b5cd401223a3da61fe3142025811a9
  import type { SessionInbox } from "@opencode/schema/session-inbox"
  import type { useConfig } from "../../config"
  import type { ThinkingMode } from "../../context/thinking"
-@@ -22,4 +22,7 @@ export const context = createContext<{
+@@ -22,2 +22,5 @@ export const context = createContext<{
    terminal: { width: number; height: number }
-   sessionID: string
 +  /** Embedded transcripts must not mutate sessions or navigate the parent conversation. */
 +  readonly?: boolean
 +  messages?: () => readonly SessionMessageInfo[]
-   anchors: ReturnType<typeof createTimelineAnchors>
-   /** Saved disclosure, falling back to the verbosity default for the group kind. */
+   sessionID: string
 diff --git a/packages/tui/src/routes/session/rows.ts b/packages/tui/src/routes/session/rows.ts
 index ed966402fc45b93b6a35f3820861449fcb13c8b2..cca1d43d8f15452d9a3e117f03c63d936acefa00 100644
 --- a/packages/tui/src/routes/session/rows.ts

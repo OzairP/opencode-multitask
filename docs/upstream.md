@@ -16,4 +16,6 @@ Use the upstream implementation when it covers the contract. If the minimum supp
 
 ## Review log
 
+- **2026-12-29 · 2.7.0.** Side threads and raised panels changed the TUI around two patch insertion points. Anchor them to lines shared with 2.4.6. Stock 2.7.0 still lacks embedded transcripts; [PR #66003](https://github.com/anomalyco/opencode/pull/66003) closed without merging.
+
 - **2026-12-21 · 2.3.2 → 2.4.6 → 2.6.6.** Native workers, model/agent arguments and completion notifications already exist. Keep only selection policy and batch accounting around them. The 2.6.6 prompt model API controls the parent; the plugin still needs independent worker selection. Server plugins still lack the full inbox/job reads, and stock TUI types lack embedded transcripts. Keep the patch optional at runtime. The 2.4.6 tool registry requires JSON Schema conversion as well as validation; use Effect's two adapters for tool input. Replaced the executable-swapping installer check with real isolated service checks.
