@@ -19,6 +19,7 @@ export async function applySelection(
   caller = "",
 ) {
   const settings = await coordinator.effective(sessionID, caller)
+  if (caller !== lead && await coordinator.isWorker(sessionID)) throw new Error("Ordinary Swarm workers cannot delegate.")
   if (!settings.enabled) {
     if (caller === lead || (value && typeof value === "object" && "agent" in value && value.agent === lead))
       throw new Error("Subcoordination is disabled.")

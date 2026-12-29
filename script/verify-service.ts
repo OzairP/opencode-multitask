@@ -69,14 +69,14 @@ try {
     }
   }
   const agents = (await client.agent.list({ location })).data.filter(agent => !agent.hidden && agent.mode !== "subagent")
-  assert.deepEqual(agents.slice(0, 3).map(agent => agent.name), ["Build", "Multitask", "Plan"])
+  assert.deepEqual(agents.slice(0, 3).map(agent => agent.name), ["Build", "Swarm", "Plan"])
   const fresh = await client.session.create({ location, agent: "multitask", title: "New session" })
   assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, true)
   await client.session.switchAgent({ sessionID: fresh.id, agent: "plan" })
   assert.equal((await rpc("get", { sessionID: fresh.id })).enabled, false)
   await client.session.switchAgent({ sessionID, agent: "multitask" })
   assert.equal((await rpc("get")).enabled, true)
-  assert.equal((await rpc("get")).maxCoordinators, 3)
+  assert.equal((await rpc("get")).maxCoordinators, 0)
   assert.equal((await rpc("set", { maxCoordinators: 2 })).maxCoordinators, 2)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
   await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })

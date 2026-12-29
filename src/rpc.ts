@@ -43,4 +43,4 @@ export const Multitask = Rpc.define({
   },
 })
 
-export const defaults: Settings = { enabled: false, agent: "general", model: "auto", maxCoordinators: maxLeads }
+export const defaults: Settings = { enabled: false, agent: "general", model: "auto", maxCoordinators: 0 }

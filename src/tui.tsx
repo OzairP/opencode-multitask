@@ -2,12 +2,12 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { SessionMessageInfo } from "@opencode/client"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { nativeTranscript } from "./native"
 import { modelKey, rankedModels, recordPick, type ModelHistory } from "./model-picker"
 import { defaults, maxLeads, Multitask, type Settings, type SettingsChange } from "./rpc"
-import { activeWorker, affectsWorkers, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
+import { activeWorker, affectsWorkers, createWorkerActivity, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
 
 const panelName = "opencode-multitask.trace"
 const spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -16,6 +16,7 @@ export default Plugin.define({
   id: "opencode-multitask",
   setup(context) {
     const rpc = context.client.rpc(Multitask)
+    const activity = createWorkerActivity()
     const [settings, setSettings] = createStore<Record<string, Settings>>({})
     const [workers, setWorkers] = createStore<Record<string, Worker[]>>({})
     const [selected, setSelected] = createSignal("")
@@ -27,8 +28,8 @@ export default Plugin.define({
       return route.type === "session" ? route.sessionID : undefined
     }
     const location = (id: string) => context.data.session.get(id)?.location ?? context.location ?? context.data.location.default()
-    const notify = (message: string) => context.ui.toast.show({ title: "Multitask", message, duration: 3500 })
-    const reportError = (error: unknown) => context.ui.toast.show({ title: "Multitask", message: errorText(error), variant: "error" })
+    const notify = (message: string) => context.ui.toast.show({ title: "Swarm", message, duration: 3500 })
+    const reportError = (error: unknown) => context.ui.toast.show({ title: "Swarm", message: errorText(error), variant: "error" })
     const choose = (id: string) => { setSelected(id); context.ui.panel.open(panelName) }
     const refreshes = new Map<string, Promise<void>>()
     const dirty = new Set<string>()
@@ -42,7 +43,7 @@ export default Plugin.define({
         do {
           dirty.delete(id)
           const next = await rpc.get({ sessionID: id }, { location: location(id) })
-          const list = next.enabled ? await loadWorkers(context.client, id) : []
+          const list = next.enabled ? await loadWorkers(context.client, id, activity) : []
           if (disposed) return
           setSettings(id, next)
           setWorkers(id, list)
@@ -68,13 +69,13 @@ export default Plugin.define({
       if (!id) return
       await refresh(id)
       const next = await change({ sessionID: id, enabled: !settings[id].enabled })
-      notify(next.enabled ? "Multitask on. Send your task to the coordinator." : "Multitask off.")
+      notify(next.enabled ? "Swarm on. Send your task to the coordinator." : "Swarm off.")
     }
     async function setSubcoordinators(input = "") {
       const id = currentID()
       if (!id) return
-      const value = input.trim() || String(maxLeads)
-      if (!/^\d+$/.test(value) || Number(value) > maxLeads) throw new Error(`Use /mt-subcoordinators 0–${maxLeads}`)
+      const value = input.trim()
+      if (!/^\d+$/.test(value) || Number(value) > maxLeads) throw new Error(`Use /swarm-subcoordinators 0–${maxLeads}`)
       const next = await change({ sessionID: id, maxCoordinators: Number(value) })
       notify(next.maxCoordinators ? `Subcoordinator limit: ${next.maxCoordinators}` : "Subcoordinators off. Existing work continues.")
     }
@@ -115,7 +116,7 @@ export default Plugin.define({
       const id = currentID()
       if (!id) return
       const value = await context.ui.dialog.select({ title: "View worker trace", current: selected(), options: (workers[id] ?? []).map((worker) => ({
-        title: `${worker.agent} · ${worker.title}`, value: worker.id, description: `${worker.status} · ${worker.modelLabel}`,
+        title: `${role(worker)} · ${worker.title}`, value: worker.id, description: `${worker.status} · ${worker.modelLabel}`,
       })) })
       if (value) choose(value)
     }
@@ -126,7 +127,7 @@ export default Plugin.define({
       const active = (workers[id] ?? []).filter(activeWorker)
       if (!active.length) { notify("No active workers."); return }
       const workerID = await context.ui.dialog.select({ title: "Stop worker", options: active.map((worker) => ({
-        title: `${worker.agent} · ${worker.title}`, value: worker.id, description: worker.status,
+        title: `${role(worker)} · ${worker.title}`, value: worker.id, description: worker.status,
       })) })
       if (!workerID) return
       await rpc.stop({ sessionID: id, workerID }, { location: location(id) })
@@ -136,6 +137,7 @@ export default Plugin.define({
 
     createEffect(() => { currentID(); refreshCurrent() })
     const stop = context.data.listen(({ details: event }) => {
+      activity.observe(event)
       const id = currentID()
       if (!id) return
       if (event.type === "server.connected" || event.type === "plugin.updated") { refreshCurrent(); return }
@@ -154,18 +156,18 @@ export default Plugin.define({
     const rosterClock = setInterval(() => setNow(Date.now()), 5_000)
 
     context.keymap.layer(() => ({ mode: "global", enabled: () => Boolean(currentID()), commands: [
-      { id: "multitask.toggle", title: "Toggle multitask mode", group: "Multitask", palette: true,
-        slash: { name: "multitask", aliases: ["mt"] }, run: () => toggle().catch(reportError) },
-      { id: "multitask.subcoordinators", title: "Set subcoordinator limit (0–3)", group: "Multitask", palette: true,
-        slash: { name: "mt-subcoordinators", arguments: true }, run: input => setSubcoordinators(input).catch(reportError) },
-      { id: "multitask.trace", title: "View worker trace", group: "Multitask", palette: true,
-        bind: "<leader>v", slash: { name: "mt-trace" }, run: () => pickWorker().catch(reportError) },
-      { id: "multitask.agent", title: "Choose worker agent", group: "Multitask", palette: true,
-        slash: { name: "mt-agent" }, run: () => pickAgent().catch(reportError) },
-      { id: "multitask.model", title: "Choose worker model", group: "Multitask", palette: true,
-        slash: { name: "mt-model" }, run: () => pickModel().catch(reportError) },
-      { id: "multitask.stop", title: "Stop a worker", group: "Multitask", palette: true,
-        slash: { name: "mt-stop" }, run: () => stopWorker().catch(reportError) },
+      { id: "multitask.toggle", title: "Toggle Swarm mode", group: "Swarm", palette: true,
+        slash: { name: "swarm" }, run: () => toggle().catch(reportError) },
+      { id: "multitask.subcoordinators", title: "Set subcoordinator limit (0–3)", group: "Swarm", palette: true,
+        slash: { name: "swarm-subcoordinators", arguments: true }, run: input => setSubcoordinators(input).catch(reportError) },
+      { id: "multitask.trace", title: "View worker trace", group: "Swarm", palette: true,
+        bind: "<leader>v", slash: { name: "swarm-trace" }, run: () => pickWorker().catch(reportError) },
+      { id: "multitask.agent", title: "Choose worker agent", group: "Swarm", palette: true,
+        slash: { name: "swarm-agent" }, run: () => pickAgent().catch(reportError) },
+      { id: "multitask.model", title: "Choose worker model", group: "Swarm", palette: true,
+        slash: { name: "swarm-model" }, run: () => pickModel().catch(reportError) },
+      { id: "multitask.stop", title: "Stop a worker", group: "Swarm", palette: true,
+        slash: { name: "swarm-stop" }, run: () => stopWorker().catch(reportError) },
     ] }))
     const tray = context.ui.slot({ append: "session.composer.top", render: (props) => (
       <Show when={settings[props.sessionID]?.enabled}>
@@ -189,34 +191,61 @@ function errorText(error: unknown) {
   return error && typeof error === "object" && "message" in error ? String(error.message) : String(error)
 }
 
+function role(worker: Worker) {
+  return worker.agent === "mt-subcoordinator" ? "Subcoordinator" : "Subagent"
+}
+
+function shortModel(label: string) {
+  return label.slice(label.lastIndexOf("/") + 1).replace("#", " · ")
+}
+
 export function WorkerRows(props: {
   context: Context; settings: Settings; workers: Worker[]; frame: number; selected?: string; error?: string
   choose: (id: string) => void; agent: () => void; model: () => void
 }) {
   const theme = props.context.theme
-  return <box flexDirection="column" paddingLeft={1} paddingRight={1} marginBottom={1}>
-    <box flexDirection="row" columnGap={1} flexWrap="wrap">
-      <text fg={theme.text.muted}>multitask</text>
-      <text fg={theme.text.muted}>leads: {props.settings.maxCoordinators ?? maxLeads}</text>
-      <text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾</text>
-      <text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "auto" ? "Agent chooses" : props.settings.model === "inherit" ? "Inherit parent" : props.settings.model} ▾</text>
-    </box>
+  const customAgent = () => props.settings.agent !== defaults.agent
+  const [width, setWidth] = createSignal(0)
+  const customModel = () => props.settings.model !== defaults.model
+  const rows = createMemo(() => {
+    // Walk away from the composer, then display children above their parents.
+    const top = new Map(props.workers.map(worker => [worker.parentID, worker.id]))
+    const stems: string[] = []
+    return props.workers.map(worker => {
+      const first = top.get(worker.parentID) === worker.id
+      stems.length = worker.depth
+      const branch = stems.join("") + (first ? "┌ " : "├ ")
+      stems.push(first ? "  " : "│ ")
+      return { worker, branch }
+    }).reverse()
+  })
+  return <Show when={props.workers.length || props.error || customAgent() || customModel()}><box flexDirection="column" paddingLeft={1} paddingRight={1} onSizeChange={function () { setWidth(this.width) }}>
+    <Show when={customAgent() || customModel()}>
+      <box flexDirection="row" flexWrap="wrap">
+        <text fg={theme.text.muted}>New workers: </text>
+        <Show when={customAgent()}><text fg={theme.text.action.secondary.base} onMouseUp={props.agent}>{props.settings.agent} ▾ </text></Show>
+        <Show when={customModel()}><text fg={theme.text.action.secondary.base} onMouseUp={props.model}>{props.settings.model === "inherit" ? "Inherit parent" : shortModel(props.settings.model)} ▾</text></Show>
+      </box>
+    </Show>
     <Show when={props.error}><text fg={theme.text.feedback.warning.base}>State unavailable · {props.error}</text></Show>
     <Show when={props.workers.length > 0}>
-      <scrollbox height={Math.min(8, props.workers.length)} flexShrink={0} scrollX={false} scrollbarOptions={{ visible: false }}>
-        <For each={props.workers}>{(worker) => <box flexDirection="row"
+      <scrollbox height={Math.min(8, props.workers.length)} flexShrink={0} scrollX={false} stickyScroll stickyStart="bottom" scrollbarOptions={{ visible: false }}>
+        <For each={rows()}>{({worker, branch}) => <box flexDirection="row"
           backgroundColor={props.selected === worker.id ? theme.background.action.secondary.selected : undefined} onMouseUp={() => props.choose(worker.id)}>
+          <text fg={theme.text.muted} flexShrink={0}>{branch}</text>
           <text fg={worker.status === "failed" ? theme.text.feedback.error.base : worker.status === "done" ? theme.text.feedback.success.base : theme.text.feedback.info.base} flexShrink={0}>
             {worker.status === "running" ? spinner[props.frame % spinner.length] : worker.status === "done" ? "✓" : worker.status === "failed" ? "!" : worker.status === "cancelled" ? "×" : "·"}{" "}
           </text>
           <text fg={theme.text.base} wrapMode="none" flexGrow={1} minWidth={0}>
-            {worker.depth ? "↳ " : ""}<b>{worker.agent}</b> · {worker.title}
+            <Show when={role(worker) === "Subcoordinator"}><b>Subcoordinator · </b></Show>{worker.title}
+            <Show when={worker.status === "running" && worker.activity && width() >= 64}><span style={{ fg: theme.text.muted }}> · {worker.activity}</span></Show>
           </text>
           <Show when={worker.status !== "running" && worker.status !== "done"}><text fg={theme.text.muted}> {worker.status}</text></Show>
+          <text fg={theme.text.muted} wrapMode="none" flexShrink={0} maxWidth="48%"> {shortModel(worker.modelLabel)}</text>
         </box>}</For>
       </scrollbox>
     </Show>
-  </box>
+  </box></Show>
 }
 
 export function WorkerTrace(props: { context: Context; panel: PanelInput; worker: Worker }) {
