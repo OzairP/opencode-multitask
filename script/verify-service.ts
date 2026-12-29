@@ -30,7 +30,7 @@ const provider = Bun.serve({
       assert(JSON.stringify(body).includes("go wide first"), "Both coordinator levels should receive research guidance")
       delegated.add(body.model)
       const tool = body.tools?.find(t => t.function.name === "subagent")
-      advertised = !!tool?.function.description.includes("fixture/gpt-99") && !JSON.stringify(tool).includes("NEVER set this")
+      advertised = !!tool?.function.description.includes("fixture/gpt-99") && tool.function.description.includes("fixture/gpt-6-luna") && !JSON.stringify(tool).includes("NEVER set this")
     }
     const delta = delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
       function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: "fixture/gpt-99", description: "Fixture delegation", prompt: "Reply done" }) },
@@ -49,7 +49,7 @@ try {
     model: "fixture/fixture", update: "disable",
     providers: { fixture: { name: "Fixture", package: "aisdk:@ai-sdk/openai-compatible",
       settings: { apiKey: "fixture", baseURL: `${provider.url}v1` },
-      models: Object.fromEntries(["fixture", "gpt-99"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
+      models: Object.fromEntries(["fixture", "gpt-99", "gpt-6-luna"].map(name => [name, { name, capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 100000, output: 1000 } }])),
     } },
   }), plugin, new Set()))
   service("start")
@@ -92,7 +92,7 @@ try {
     const worker = lead && (await client.session.list({ parentID: lead.id })).data[0]
     if (worker) {
       assert.equal(worker.agent, "general", "Coordinator selection must override explore")
-      assert(advertised, "Provider must see the frontier model ID and permission to choose it")
+      assert(advertised, "Provider must see both example routes and permission to choose it")
       assert.equal(worker.model?.id, "gpt-99")
       assert.equal(lead.model?.id, "gpt-99")
       assert.equal((await loadWorkers(client, sessionID)).find(row => row.id === worker.id)?.depth, 1)

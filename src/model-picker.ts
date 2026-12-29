@@ -3,25 +3,47 @@ import type { ModelInfo } from "@opencode/client"
 export const modelKey = (model: ModelInfo) => `${model.providerID}/${model.id}`
 export const workerModel = (model: ModelInfo) => model.enabled && model.capabilities.tools && (!model.type || model.type === "chat")
 
-// Gateways often omit release dates. Compare numeric versions within a family, never across families.
-export function frontierModels(models: ModelInfo[], provider: string) {
-  const available = models.filter(model => workerModel(model) && model.status !== "deprecated")
-  const families = [/^gpt-\d/, /claude-opus/, /claude-sonnet/, /^gemini-\d/, /claude-mythos/, /claude-fable/, /^grok-\d/, /^deepseek-/]
+// Task-fit suggestions, not measured rankings. Compare versions only within a family.
+const roles = [
+  ["Bounded retrieval and extraction", [/^gpt-.*-(luna|mini|nano)$/, /^claude-haiku-/, /^gemini-.*-flash$/, /^gemini-.*-flash-lite$/]],
+  ["Implementation and interpretation", [/^gpt-.*-sol$/, /^claude-sonnet-/]],
+  ["Complex reasoning and synthesis", [/^gpt-.*-astra$/, /^claude-opus-/]],
+  ["Other families", [/^gpt-[\d.]+$/, /^gemini-[\d.]+-argon$/, /^gemini-[\d.]+-carbon$/, /^claude-mythos-/, /^claude-fable-/]],
+] as const
+
+export function modelExamples(models: ModelInfo[]) {
   const leaf = (model: ModelInfo) => model.id.split("/").at(-1)!
   const version = (model: ModelInfo) => leaf(model).match(/\d+(?:[.-]\d+)*/)?.[0].replaceAll("-", ".") ?? ""
   const order = new Intl.Collator("en", { numeric: true })
-  const picks = families.flatMap(family => {
-    const candidates = available.filter(model => family.test(leaf(model)) &&
-      !/-(mini|nano|flash|lite|cyber|healthcare|law|fast|low|medium|high|xhigh|max)(-|$)/.test(leaf(model)))
-      .sort((a, b) => order.compare(version(b), version(a)) || Number(b.providerID === provider) - Number(a.providerID === provider) || b.time.released - a.time.released)
-    const unique = new Map<string, ModelInfo>()
-    for (const model of candidates) {
-      if (unique.size === 4 || version(model) !== version(candidates[0])) break
-      if (!unique.has(leaf(model))) unique.set(leaf(model), model)
+  const available = rankedModels(models, {}).filter(model =>
+    !/-(cyber|healthcare|law|low|medium|high|xhigh|max)(-|$)/.test(leaf(model)))
+  const lines: string[] = []
+  const used = new Set<string>()
+  function add(role: string, picks: ModelInfo[]) {
+    if (!picks.length) return
+    lines.push(`${role}:`)
+    for (const model of picks) {
+      const variants = model.variants.map(v => v.id).join(", ")
+      lines.push(variants ? `${modelKey(model)} (${variants})` : modelKey(model))
     }
-    return [...unique.values()]
+  }
+  for (const [role, families] of roles) {
+    const picks: ModelInfo[] = []
+    for (const family of families) {
+      const candidates = available.filter(model => family.test(leaf(model)))
+      for (const model of candidates) used.add(leaf(model))
+      const latest = candidates.sort((a, b) => order.compare(version(b), version(a)))[0]
+      if (latest) picks.push(latest)
+    }
+    add(role, picks)
+  }
+  const others = available.filter(model => {
+    if (used.has(leaf(model))) return false
+    used.add(leaf(model))
+    return true
   })
-  return picks.length ? picks : rankedModels(available, {}).slice(0, 6)
+  add("Additional examples", others.slice(0, lines.length ? 3 : 6))
+  return lines.join("\n")
 }
 
 // Each pick adds one point; its contribution halves every seven days.
