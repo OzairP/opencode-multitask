@@ -46,11 +46,13 @@ const provider = Bun.serve({
       assert(!JSON.stringify(tool).includes("NEVER set this"), "Native restriction conflicts with auto selection")
       delegated.add(body.model)
     }
+    const root = body.model === "fixture"
     const delta = steer ? { role: "assistant", tool_calls: [{ index: 0, id: "call_steer", type: "function",
       function: { name: "swarm_message", arguments: JSON.stringify({ direction: "child", text: "Verify original work" }) },
-    }] } : delegate ? { role: "assistant", tool_calls: [{ index: 0, id: "call_test", type: "function",
-      function: { name: "subagent", arguments: JSON.stringify({ agent: body.model === "fixture" ? "mt-subcoordinator" : "explore", model: body.model === "fixture" ? "fixture/gpt-6.3-astra" : "fixture/gpt-6-luna", description: "Fixture delegation", prompt: "Reply done" }) },
-    }] } : { role: "assistant", content: "done" }
+    }] } : delegate ? { role: "assistant", tool_calls: Array.from({ length: root ? 1 : 3 }, (_, index) => ({
+      index, id: `call_${body.model}_${index}`, type: "function",
+      function: { name: "subagent", arguments: JSON.stringify({ agent: root ? "mt-subcoordinator" : "explore", model: root ? "fixture/gpt-6.3-astra" : "fixture/gpt-6-luna", description: `Fixture delegation ${index}`, prompt: "Reply done" }) },
+    })) } : { role: "assistant", content: "done" }
     const chunk = { id: `chatcmpl-${requests.length}`, object: "chat.completion.chunk", created: 1, model: "fixture",
       choices: [{ index: 0, delta, finish_reason: delegate ? "tool_calls" : "stop" }] }
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } })
@@ -104,17 +106,31 @@ try {
   assert.equal((await loadWorkers(client, sessionID))[0]?.id, child.id)
   assert.deepEqual((await rpc("stop", { workerID: child.id })).stopped, [child.id])
   assert.equal((await client.session.inbox.list({ sessionID: child.id })).length, 0)
+  assert.equal((await rpc("set", { capacity: 3 })).capacity, 3)
   await client.session.prompt({ sessionID, text: "Reply done" })
   const end = Date.now() + 15000
   for (;;) {
     const lead = (await client.session.list({ parentID: sessionID })).data.find(item => item.agent === "mt-subcoordinator")
-    const worker = lead && (await client.session.list({ parentID: lead.id })).data[0]
-    if (worker) {
-      assert.equal(worker.agent, "general", "Coordinator selection must override explore")
-      assert.equal(worker.model?.id, "gpt-6-luna")
+    const messages = lead ? (await client.message.list({ sessionID: lead.id, type: "assistant" })).data : []
+    const calls = messages.flatMap(message => message.type === "assistant" ? message.content.flatMap(part =>
+      part.type === "tool" && part.name === "subagent" ? [part.state] : []) : [])
+    if (lead && calls.length >= 3 && calls.every(call => call.status === "completed" || call.status === "error")) {
+      assert.equal(calls.length, 3)
+      const accepted = calls.map(call => {
+        assert.equal(call.status, "completed", JSON.stringify(call))
+        return call.metadata?.sessionID
+      })
+      const nested = (await client.session.list({ parentID: lead.id })).data
+      assert.equal(new Set(accepted).size, 3)
+      assert.deepEqual(nested.map(worker => worker.id).sort(), accepted.sort())
       assert.equal(lead.model?.id, "gpt-6.3-astra")
-      assert.equal((await loadWorkers(client, sessionID)).find(row => row.id === worker.id)?.depth, 1)
-      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, nested delegation, worker discovery and cancellation passed`)
+      const workers = await loadWorkers(client, sessionID)
+      for (const worker of nested) {
+        assert.equal(worker.agent, "general", "Coordinator selection must override explore")
+        assert.equal(worker.model?.id, "gpt-6-luna")
+        assert.equal(workers.find(row => row.id === worker.id)?.depth, 1)
+      }
+      console.log(`OpenCode ${(await client.server.info()).version}: RPC, tool registration, three parallel nested workers, discovery and cancellation passed`)
       break
     }
     assert(Date.now() + 100 < end, `Delegation failed; provider tools: ${JSON.stringify(requests)}`)

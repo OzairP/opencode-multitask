@@ -101,24 +101,6 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     return { ...parent, agent: parent.agent === "explore" ? "explore" : "general", maxCoordinators: 0 }
   }
 
-  // Count calls before session creation so parallel tool calls cannot all claim the last slot.
-  const pending = new Map<string, Set<string>>()
-  async function reserve(sessionID: string, callID: string, nested: boolean) {
-    const limit = nested ? leafLimit : (await get(sessionID)).maxCoordinators ?? 0
-    const calls = pending.get(sessionID) ?? new Set<string>()
-    if (calls.size >= limit) throw new Error("Delegation limit reached. Reuse an existing sessionID.")
-    calls.add(callID)
-    pending.set(sessionID, calls)
-    try {
-      const existing = (await direct(sessionID)).filter(child => nested || child.agent === lead)
-      if (existing.length + calls.size > limit) throw new Error(`Delegation limit reached. Reuse ${existing.map(child => child.id).join(", ")}.`)
-    } catch (error) { release(sessionID, callID); throw error }
-  }
-  function release(sessionID: string, callID: string) {
-    const calls = pending.get(sessionID)
-    if (calls?.delete(callID) && !calls.size) pending.delete(sessionID)
-  }
-
   async function validate(settings: Settings, sessionID: string, inherited = false) {
     const session = await context.session.get({ sessionID })
     const [agents, models] = await Promise.all([
@@ -199,23 +181,27 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     if (ids.some((id, i) => active[id] || pending[i].length) || jobs.some(job => ids.includes(job.sessionID) || (job.kind === "subagent" && ids.includes(job.childSessionID))))
       throw new Error("Work is still active or queued. Inspect it before resuming.")
     const call = `msg_swarm_${workerID}_${worker.time.idle}`
-    await admit(sessionID, call, workerID)
-    try {
-      await context.session.prompt({ sessionID: workerID, id: call,
-        text: "The user requested recovery. Inspect existing changes, receipts and external jobs first. Continue only unfinished work. Do not repeat side effects or launch duplicate jobs. If uncertain, report the blocker." })
-    } finally { slots.delete(call) }
+    await launch(sessionID, worker.agent ?? "general", workerID, () => context.session.prompt({ sessionID: workerID, id: call,
+      text: "The user requested recovery. Inspect existing changes, receipts and external jobs first. Continue only unfinished work. Do not repeat side effects or launch duplicate jobs. If uncertain, report the blocker." }))
     return { parent: worker.parentID!, task: worker.title ?? "Resume worker" }
   }
 
-  // Serialize admission, not execution. Waiting calls never hold a worker slot.
-  const slots = new Map<string, string>()
+  // Native subagent returns once the job is registered. Serialize through that boundary;
+  // workers run concurrently, and a visible session never also counts as a reservation.
   const tails = new Map<string, Promise<void>>()
-  async function admit(parent: string, key: string, target?: string) {
+  async function launch<T>(parent: string, agent: string, target: string | undefined, start: () => Promise<T>) {
     const owner = await context.session.get({ sessionID: parent })
     const local = owner.parentID ?? parent
     const root = (await chain(local, "parent")).at(-1) ?? local
     const prior = tails.get(root) ?? Promise.resolve()
     const check = prior.then(async () => {
+      if (!target && (owner.agent === lead || agent === lead)) {
+        const nested = owner.agent === lead
+        const limit = nested ? leafLimit : (await get(parent)).maxCoordinators ?? 0
+        const existing = (await direct(parent)).filter(child => nested || child.agent === lead)
+        if (existing.length >= limit) throw new Error(`Delegation limit reached. Reuse ${existing.map(child => child.id).join(", ")}.`)
+      }
+      if (agent === lead) return start()
       const connection = await api()
       const [settings, workers, active, jobs] = await Promise.all([
         get(root), children(root), connection.session.active(),
@@ -228,16 +214,15 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
         const id = job.kind === "subagent" ? job.childSessionID : job.sessionID
         if (id !== root && !leads.has(id)) busy.add(id)
       }
-      if (target && (busy.has(target) || leads.has(target))) return
-      const reserved = [...slots.values()].filter(id => id === root).length
-      if (busy.size + reserved >= settings.capacity!) throw new Error("Swarm at capacity. Defer this assignment until a worker reports; do not poll or retry immediately.")
-      slots.set(key, root)
+      if (busy.size >= settings.capacity! && !(target && (busy.has(target) || leads.has(target))))
+        throw new Error("Swarm at capacity. Defer this assignment until a worker reports; do not poll or retry immediately.")
+      return start()
     })
-    const tail = check.catch(() => {})
+    const tail = check.then(() => {}, () => {})
     tails.set(root, tail)
-    try { await check } finally { if (tails.get(root) === tail) tails.delete(root) }
+    try { return await check } finally { if (tails.get(root) === tail) tails.delete(root) }
   }
-  return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume, admit, link, chain, free: (key: string) => slots.delete(key) }
+  return { get, set, effective, isWorker, children, validate, api, stop, resume, launch, link, chain }
 }
 
 const modelSelection = `Honor explicit user choices and workflow rules first. These preferences apply to new workers only.

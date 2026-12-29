@@ -75,19 +75,20 @@ export default Plugin.define({
     await context.tool.hook("execute.before", async (event) => {
       if (event.tool !== "subagent") return
       event.input = await applySelection(context, coordinator, event.sessionID, event.input, event.agent)
-      const input = event.input as { agent: string; sessionID?: string }
-      if (event.agent !== primary && event.agent !== lead) return
-      const key = `${event.sessionID}:${event.id}`
-      if (input.agent !== lead) await coordinator.admit(event.sessionID, key, input.sessionID)
-      try {
-        if (!input.sessionID && (event.agent === lead || input.agent === lead))
-          await coordinator.reserve(event.sessionID, event.id, event.agent === lead)
-      } catch (error) { coordinator.free(key); throw error }
     })
+    await context.tool.transform(editor => editor.update("subagent", tool => {
+      const execute = tool.execute
+      tool.execute = (input, call) => {
+        if (call.agent !== primary && call.agent !== lead) return execute(input, call)
+        const signal = call.signal
+        return coordinator.launch(call.sessionID, input.agent, input.sessionID, () => {
+          signal.throwIfAborted()
+          return execute(input, call)
+        })
+      }
+    }))
     await context.tool.hook("execute.after", async (event) => {
       if (event.tool !== "subagent") return
-      coordinator.free(`${event.sessionID}:${event.id}`)
-      coordinator.release(event.sessionID, event.id)
       if (event.status !== "completed") return
       const id = event.result.metadata?.sessionID
       if (typeof id !== "string" || !(await coordinator.effective(event.sessionID, event.agent)).enabled) return
