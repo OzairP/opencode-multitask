@@ -11,7 +11,7 @@ import type { SessionInfo } from "@opencode/client"
 function fixture() {
   const values = new Map<string, unknown>()
   const instructions = new Map<string, string>()
-  const sessions = new Map<string, Pick<SessionInfo, "id" | "parentID" | "time" | "model" | "agent">>([
+  const sessions = new Map<string, Pick<SessionInfo, "id" | "parentID" | "time" | "model" | "agent" | "outcome">>([
     ["ses_parent", { id: "ses_parent", model: { providerID: "test", id: "chat", variant: "high" }, time: { created: 1, updated: 1 } }],
     ["ses_other", { id: "ses_other", time: { created: 1, updated: 1 } }],
   ])
@@ -161,6 +161,28 @@ test("an old enabled flag cannot turn Plan into a coordinator", async () => {
   const coordinator = createCoordinator(state.context, state.client)
   expect(await coordinator.get("ses_parent")).toMatchObject({ enabled: false, model: "test/chat", maxCoordinators: 0 })
   expect(state.instructions.has("ses_parent")).toBe(false)
+})
+
+test("recovery rejects foreign, busy and queued workers and reuses one inbox ID per failed run", async () => {
+  const state = fixture()
+  const prompts: {sessionID: string; id?: string | null}[] = []
+  Object.assign(state.context.session, { prompt: async (input: typeof prompts[number]) => prompts.push(input) })
+  const coordinator = createCoordinator(state.context, state.client)
+  await coordinator.set({sessionID: "ses_parent", enabled: true})
+  state.sessions.set("ses_failed", { id: "ses_failed", parentID: "ses_parent", outcome: "failed", time: { created: 1, updated: 2, idle: 2 } })
+  state.sessions.set("ses_leaf", { id: "ses_leaf", parentID: "ses_failed", time: { created: 1, updated: 2, busy: 2 } })
+  const resume = () => coordinator.resume("ses_parent", "ses_failed")
+  await expect(coordinator.resume("ses_parent", "ses_other")).rejects.toThrow("conversation")
+  await expect(resume()).rejects.toThrow("active")
+  state.sessions.get("ses_leaf")!.time = { created: 1, updated: 3, idle: 3 }
+  state.pending.set("ses_failed", [{}])
+  await expect(resume()).rejects.toThrow("queued")
+  state.pending.clear()
+  expect(prompts).toHaveLength(0)
+  await Promise.all([resume(), resume()])
+  expect(prompts[0]?.sessionID).toBe("ses_failed")
+  expect(prompts[0]?.id).toBeTruthy()
+  expect(prompts[0]?.id).toBe(prompts[1]?.id)
 })
 
 test("stop cancels only the selected worker subtree and its pending inputs", async () => {
