@@ -77,6 +77,7 @@ try {
   await client.session.switchAgent({ sessionID, agent: "multitask" })
   assert.equal((await rpc("get")).enabled, true)
   assert.equal((await rpc("get")).maxCoordinators, 0)
+  assert.equal((await rpc("set", { capacity: 1 })).capacity, 1)
   assert.equal((await rpc("set", { maxCoordinators: 2 })).maxCoordinators, 2)
   const child = await client.session.create({ parentID: sessionID, title: "Worker", agent: "general" })
   await client.session.prompt({ sessionID: child.id, text: "Pending input", resume: false })

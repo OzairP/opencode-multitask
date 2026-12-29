@@ -33,7 +33,7 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
       await context.session.instructions.entry.remove({ sessionID, key: "opencode-multitask" })
       await context.storage.set(`session:${sessionID}`, { ...settings, enabled: false, maxCoordinators, leadsOptedIn: maxCoordinators > 0 })
     }
-    return { ...settings, enabled, maxCoordinators }
+    return { ...defaults, ...settings, enabled, maxCoordinators }
   }
 
   async function direct(sessionID: string): Promise<SessionInfo[]> {
@@ -112,14 +112,15 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
   async function set(input: SettingsChange): Promise<Settings> {
     const current = await get(input.sessionID)
     const next = {
+      capacity: input.capacity ?? current.capacity ?? defaults.capacity!,
       enabled: input.enabled ?? current.enabled,
       maxCoordinators: input.maxCoordinators ?? current.maxCoordinators ?? 0,
       agent: input.agent ?? current.agent,
       model: input.model ?? current.model,
     }
-    if (input.maxCoordinators !== undefined) {
+    if (input.maxCoordinators !== undefined || input.capacity !== undefined) {
       const session = await context.session.get({ sessionID: input.sessionID })
-      if (session.parentID) throw new Error("Only a root coordinator can set the subcoordinator limit.")
+      if (session.parentID) throw new Error("Only a root coordinator can set Swarm limits.")
     }
     if (current.enabled && !next.enabled) {
       const connection = await api()
@@ -167,17 +168,51 @@ export function createCoordinator(context: Plugin.Context, client?: OpenCodeClie
     ])
     if (ids.some((id, i) => active[id] || pending[i].length) || jobs.some(job => ids.includes(job.sessionID) || (job.kind === "subagent" && ids.includes(job.childSessionID))))
       throw new Error("Work is still active or queued. Inspect it before resuming.")
-    await context.session.prompt({ sessionID: workerID, id: `msg_swarm_${workerID}_${worker.time.idle}`,
-      text: "The user requested recovery. Inspect existing changes, receipts and external jobs first. Continue only unfinished work. Do not repeat side effects or launch duplicate jobs. If uncertain, report the blocker." })
+    const call = `msg_swarm_${workerID}_${worker.time.idle}`
+    await admit(sessionID, call, workerID)
+    try {
+      await context.session.prompt({ sessionID: workerID, id: call,
+        text: "The user requested recovery. Inspect existing changes, receipts and external jobs first. Continue only unfinished work. Do not repeat side effects or launch duplicate jobs. If uncertain, report the blocker." })
+    } finally { slots.delete(call) }
     return { parent: worker.parentID!, task: worker.title ?? "Resume worker" }
   }
 
-  return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume }
+  // Serialize admission, not execution. Waiting calls never hold a worker slot.
+  const slots = new Map<string, string>()
+  const tails = new Map<string, Promise<void>>()
+  async function admit(parent: string, key: string, target?: string) {
+    const owner = await context.session.get({ sessionID: parent })
+    const root = owner.parentID ?? parent
+    const prior = tails.get(root) ?? Promise.resolve()
+    const check = prior.then(async () => {
+      const connection = await api()
+      const [settings, workers, active, jobs] = await Promise.all([
+        get(root), children(root), connection.session.active(),
+        connection.experimental.job.list({ sessionID: root, descendants: true, status: "running" }),
+      ])
+      if (!settings.enabled) throw new Error("Swarm is no longer active.")
+      const busy = new Set(workers.filter(worker => active[worker.id] && worker.agent !== lead).map(worker => worker.id))
+      const leads = new Set(workers.filter(worker => worker.agent === lead).map(worker => worker.id))
+      for (const job of jobs) {
+        const id = job.kind === "subagent" ? job.childSessionID : job.sessionID
+        if (id !== root && !leads.has(id)) busy.add(id)
+      }
+      if (target && (busy.has(target) || leads.has(target))) return
+      const reserved = [...slots.values()].filter(id => id === root).length
+      if (busy.size + reserved >= settings.capacity!) throw new Error("Swarm at capacity. Defer this assignment until a worker reports; do not poll or retry immediately.")
+      slots.set(key, root)
+    })
+    const tail = check.catch(() => {})
+    tails.set(root, tail)
+    try { await check } finally { if (tails.get(root) === tail) tails.delete(root) }
+  }
+  return { get, set, effective, isWorker, reserve, release, children, validate, api, stop, resume, admit, free: (key: string) => slots.delete(key) }
 }
 
 export function coordinatorInstruction(settings: Settings) {
   return [
     "The user enabled Swarm and authorizes parallel delegation for this conversation.",
+    `At most ${settings.capacity ?? 6} ordinary workers may run across this conversation. Keep excess assignments in your plan and release them on completion reports. Do not poll.`,
     "Act as the coordinator. Before spawning, prefer an existing worker with relevant context. Use parallel workers for independent work that benefits from fresh context.",
     "Give each worker the required context, a clear task, and separate file ownership. Respect dependencies. Workers must test their own changes and report results. Integrate their work and run relevant cross-cutting checks. A separate review is optional unless requested.",
     ...(settings.maxCoordinators ? [`You may assign independent workstreams to up to ${settings.maxCoordinators} subcoordinators total using subagent with agent="${lead}". Each can delegate to ${leafLimit} workers. Reuse their sessionIDs for follow-ups. Use ordinary workers for other tasks.`] : []),

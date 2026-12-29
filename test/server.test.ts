@@ -137,6 +137,23 @@ test("parallel reservations respect existing children and release failed calls",
   expect(workers.filter(result => result.status === "fulfilled")).toHaveLength(2)
 })
 
+test("direct and nested dispatch share the last slot; active steering and idle leads do not consume it", async () => {
+  const state = fixture()
+  const coordinator = createCoordinator(state.context, state.client)
+  await coordinator.set({ sessionID: "ses_parent", enabled: true, capacity: 1, maxCoordinators: 1 })
+  state.sessions.set("ses_lead", { id: "ses_lead", parentID: "ses_parent", agent: lead, time: { created: 1, updated: 1, busy: 1 } })
+  const admissions = await Promise.allSettled([coordinator.admit("ses_parent", "a"), coordinator.admit("ses_lead", "b")])
+  expect(admissions.filter(item => item.status === "fulfilled")).toHaveLength(1)
+  coordinator.free("a")
+  coordinator.free("b")
+  state.sessions.set("ses_task", { id: "ses_task", parentID: "ses_lead", agent: "general", time: { created: 1, updated: 1, busy: 1 } })
+  await expect(coordinator.admit("ses_parent", "new")).rejects.toThrow("capacity")
+  await coordinator.admit("ses_lead", "steer", "ses_task")
+  state.sessions.get("ses_task")!.time = { created: 1, updated: 2, idle: 2 }
+  await coordinator.admit("ses_parent", "retry")
+  await expect(coordinator.admit("ses_lead", "resume", "ses_task")).rejects.toThrow("capacity")
+})
+
 test("native selection and slash commands share one mode across reconnects", async () => {
   const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)

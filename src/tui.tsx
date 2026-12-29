@@ -79,6 +79,14 @@ export default Plugin.define({
       const next = await change({ sessionID: id, maxCoordinators: Number(value) })
       notify(next.maxCoordinators ? `Subcoordinator limit: ${next.maxCoordinators}` : "Subcoordinators off. Existing work continues.")
     }
+    async function pickCapacity() {
+      const id = currentID()
+      if (!id) return
+      await refresh(id)
+      const capacity = await context.ui.dialog.select({ title: "Concurrent workers across Swarm", current: settings[id].capacity,
+        options: Array.from({ length: 32 }, (_, i) => ({ title: String(i + 1), value: i + 1 })) })
+      if (capacity) await change({ sessionID: id, capacity })
+    }
     async function pickAgent() {
       const id = currentID()
       if (!id) return
@@ -176,6 +184,8 @@ export default Plugin.define({
         slash: { name: "swarm-subcoordinators", arguments: true }, run: input => setSubcoordinators(input).catch(reportError) },
       { id: "multitask.trace", title: "View worker trace", group: "Swarm", palette: true,
         bind: "<leader>v", slash: { name: "swarm-trace" }, run: () => pickWorker().catch(reportError) },
+      { id: "multitask.capacity", title: "Set active worker limit", group: "Swarm", palette: true,
+        slash: { name: "swarm-limit" }, run: () => pickCapacity().catch(reportError) },
       { id: "multitask.agent", title: "Choose worker agent", group: "Swarm", palette: true,
         slash: { name: "swarm-agent" }, run: () => pickAgent().catch(reportError) },
       { id: "multitask.model", title: "Choose worker model", group: "Swarm", palette: true,
