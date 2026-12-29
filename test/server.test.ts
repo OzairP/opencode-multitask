@@ -57,8 +57,8 @@ test("linked roots share capacity across plugin restarts and require reciprocal 
   await root.set({ sessionID: "ses_parent", capacity: 1 })
   sessions.set("ses_busy", { id: "ses_busy", parentID: "ses_other", agent: "general", time: { created: 1, updated: 2, busy: 2 } })
   const restored = createCoordinator(context, client)
-  await expect(restored.admit("ses_parent", "first")).rejects.toThrow("capacity")
-  await expect(restored.admit("ses_other", "second")).rejects.toThrow("capacity")
+  for (const id of ["ses_parent", "ses_other"])
+    await expect(restored.launch(id, "general", undefined, async () => {})).rejects.toThrow("capacity")
   await expect(restored.set({ sessionID: "ses_other", capacity: 2 })).rejects.toThrow("root")
   expect((await restored.stop("ses_parent", "ses_other")).stopped).toEqual(["ses_other", "ses_busy"])
 })
@@ -80,7 +80,7 @@ test("subcoordination requires explicit root opt-in and respects a persistent ca
   const worker = { ...request, agent: "general" }
   expect(await applySelection(state.context, coordinator, "ses_lead", worker, lead)).toMatchObject(worker)
   await coordinator.set({ ...root, maxCoordinators: 1 })
-  await expect(coordinator.reserve(root.sessionID, "second", false)).rejects.toThrow("ses_lead")
+  await expect(coordinator.launch(root.sessionID, lead, undefined, async () => {})).rejects.toThrow("ses_lead")
   await coordinator.set({ ...root, maxCoordinators: 0 })
   await expect(applySelection(state.context, coordinator, "ses_lead", worker, lead)).rejects.toThrow("disabled")
   await coordinator.set({ sessionID: root.sessionID, enabled: false })
@@ -138,20 +138,41 @@ test("worker context and native subagent permission both follow the root mode", 
   }
 })
 
-test("parallel reservations respect existing children and release failed calls", async () => {
+test("a visible child and its still-running launch count once at both limits", async () => {
+  const state = fixture()
+  const coordinator = createCoordinator(state.context, state.client)
+  await coordinator.set({ sessionID: "ses_parent", enabled: true, capacity: 3, maxCoordinators: 1 })
+  state.sessions.set("ses_lead", { id: "ses_lead", parentID: "ses_parent", agent: lead, time: { created: 1, updated: 1 } })
+  const visible = Promise.withResolvers<void>()
+  const registered = Promise.withResolvers<void>()
+  const launch = (id: string) => coordinator.launch("ses_lead", "general", undefined, async () => {
+    state.sessions.set(id, { id, parentID: "ses_lead", agent: "general", time: { created: 1, updated: 1, busy: 1 } })
+    if (id === "b") {
+      visible.resolve()
+      await registered.promise
+    }
+    return id
+  })
+  const first = [launch("a"), launch("b")]
+  await visible.promise
+  const third = launch("c")
+  await Bun.sleep(0)
+  expect(state.sessions.has("c")).toBe(false)
+  registered.resolve()
+  expect(await Promise.all([...first, third])).toEqual(["a", "b", "c"])
+  await expect(launch("d")).rejects.toThrow("Delegation limit")
+})
+
+test("failed starts release the queue and parallel starts respect existing leads", async () => {
   const state = fixture()
   const coordinator = createCoordinator(state.context, state.client)
   await coordinator.set({ sessionID: "ses_parent", enabled: true, maxCoordinators: 3 })
-  const attempts = await Promise.allSettled(["a", "b", "c", "d"].map(id => coordinator.reserve("ses_parent", id, false)))
-  expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(3)
-  coordinator.release("ses_parent", "a")
-  await coordinator.reserve("ses_parent", "retry", false)
-  coordinator.release("ses_parent", "retry")
   state.sessions.set("ses_lead", { id: "ses_lead", parentID: "ses_parent", agent: lead, time: { created: 1, updated: 1 } })
-  await expect(coordinator.reserve("ses_parent", "fourth", false)).rejects.toThrow("ses_lead")
-  state.sessions.set("ses_worker", { id: "ses_worker", parentID: "ses_lead", time: { created: 1, updated: 1 } })
-  const workers = await Promise.allSettled(["a", "b", "c", "d"].map(id => coordinator.reserve("ses_lead", id, true)))
-  expect(workers.filter(result => result.status === "fulfilled")).toHaveLength(2)
+  const attempts = await Promise.allSettled(["a", "b", "c", "d"].map(id => coordinator.launch("ses_parent", lead, undefined, async () => {
+    if (id === "a") throw new Error("denied")
+    state.sessions.set(id, { id, parentID: "ses_parent", agent: lead, time: { created: 1, updated: 1 } })
+  })))
+  expect(attempts.map(result => result.status)).toEqual(["rejected", "fulfilled", "fulfilled", "rejected"])
 })
 
 test("direct and nested dispatch share the last slot; active steering and idle leads do not consume it", async () => {
@@ -159,16 +180,18 @@ test("direct and nested dispatch share the last slot; active steering and idle l
   const coordinator = createCoordinator(state.context, state.client)
   await coordinator.set({ sessionID: "ses_parent", enabled: true, capacity: 1, maxCoordinators: 1 })
   state.sessions.set("ses_lead", { id: "ses_lead", parentID: "ses_parent", agent: lead, time: { created: 1, updated: 1, busy: 1 } })
-  const admissions = await Promise.allSettled([coordinator.admit("ses_parent", "a"), coordinator.admit("ses_lead", "b")])
+  const launch = (parentID: string, target?: string) => coordinator.launch(parentID, "general", target, async () => {
+    const id = target ?? "ses_task"
+    state.sessions.set(id, { id, parentID, agent: "general", time: { created: 1, updated: 1, busy: 1 } })
+  })
+  const admissions = await Promise.allSettled([launch("ses_parent"), launch("ses_lead")])
   expect(admissions.filter(item => item.status === "fulfilled")).toHaveLength(1)
-  coordinator.free("a")
-  coordinator.free("b")
   state.sessions.set("ses_task", { id: "ses_task", parentID: "ses_lead", agent: "general", time: { created: 1, updated: 1, busy: 1 } })
-  await expect(coordinator.admit("ses_parent", "new")).rejects.toThrow("capacity")
-  await coordinator.admit("ses_lead", "steer", "ses_task")
+  await expect(launch("ses_parent")).rejects.toThrow("capacity")
+  await launch("ses_lead", "ses_task")
   state.sessions.get("ses_task")!.time = { created: 1, updated: 2, idle: 2 }
-  await coordinator.admit("ses_parent", "retry")
-  await expect(coordinator.admit("ses_lead", "resume", "ses_task")).rejects.toThrow("capacity")
+  await launch("ses_parent", "ses_other_worker")
+  await expect(launch("ses_lead", "ses_task")).rejects.toThrow("capacity")
 })
 
 test("native selection and slash commands share one mode across reconnects", async () => {
