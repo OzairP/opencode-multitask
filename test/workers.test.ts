@@ -81,8 +81,8 @@ test("worker snapshots recover completed work, queued inputs, and descendant job
     { id: "ses_queued", parentID: "ses_parent", agent: "general", outcome: "succeeded", time: { created: 2, updated: 5 } },
     { id: "ses_nested", parentID: "ses_done", agent: "general", outcome: "succeeded", time: { created: 3, updated: 5 } },
     { id: "ses_failed", parentID: "ses_parent", agent: "general", outcome: "failed", time: { created: 4, updated: 5 } },
-    { id: "ses_cancelled", parentID: "ses_parent", agent: "general", outcome: "interrupted", time: { created: 4, updated: 5 } },
-    { id: "ses_waiting", parentID: "ses_parent", agent: "general", time: { created: 4, updated: 5 } },
+    { id: "ses_cancelled", parentID: "ses_parent", agent: "general", outcome: "interrupted", time: { created: 5, updated: 5 } },
+    { id: "ses_waiting", parentID: "ses_parent", agent: "general", time: { created: 5, updated: 5 } },
   ] as SessionInfo[]
   const client = {
     session: {
@@ -102,6 +102,11 @@ test("worker snapshots recover completed work, queued inputs, and descendant job
   expect(workers.find((worker) => worker.id === "ses_nested")?.depth).toBe(1)
   expect(visibleWorkers(workers, 4 + rosterTTL)).toHaveLength(6)
   expect(visibleWorkers(workers, 5 + rosterTTL).map((worker) => worker.id)).toEqual(["ses_done", "ses_nested", "ses_queued", "ses_waiting"])
+  // Activity changes the API order, including siblings created in the same millisecond.
+  sessions.reverse()
+  sessions[0].time.updated = 99
+  const refreshed = await loadWorkers(client, "ses_parent")
+  expect(refreshed.map(worker => worker.id)).toEqual(workers.map(worker => worker.id))
 })
 
 test("worker question events refresh status without reacting to another conversation", () => {

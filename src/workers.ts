@@ -91,6 +91,8 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string, act
       sessions.push(...page.data)
       cursor = page.cursor.next ?? undefined
     } while (cursor)
+    // The API sorts by last activity. Keep each sibling group anchored to the composer.
+    sessions.sort((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
     return (await Promise.all(sessions.map(async (session) => [
       { session, depth }, ...await children(session.id, depth + 1),
     ]))).flat()
