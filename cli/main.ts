@@ -1,7 +1,7 @@
 import { bundleRoot, interactive, launch, stockBinary, supportedVersions } from "./launcher"
 import pkg from "../package.json"
 import upstream from "../upstream.json"
-import { installBundle } from "./install"
+import { installBundle, manageBrew } from "./install"
 
 const args = process.argv.slice(2)
 try {
@@ -15,6 +15,8 @@ try {
       process.execve(installed, [installed, ...args], process.env)
     }
     process.exitCode = await launch(args, bundleRoot(), installed)
+  } else if (process.env.OCM_BREW_ROOT && (args[0] === "install" || args[0] === "uninstall")) {
+    console.log(await manageBrew(args[0], process.env.OCM_BREW_ROOT, process.env.OCM_STOCK_BINARY!))
   } else if (args[0] === "install") {
     const result = await installBundle(bundleRoot())
     console.log(`Installed ocm at ${result.command}\nPlugin registered in ${result.config}\nOpen opencode and select Swarm with Shift+Tab or /swarm. Use ocm for native transcripts.`)

@@ -1,5 +1,15 @@
 # OpenCode Multitask
 
+## Homebrew (Apple Silicon)
+
+```sh
+brew tap anomalyco/tap
+brew install ozairp/tap/opencode-swarm
+opencode-swarm install
+```
+
+Keep `~/.local/bin` before Homebrew in `PATH`. Verify with `which -a opencode`. The user shim enhances interactive sessions, `-c`, `-s` and explicit paths such as `./project`. Stock commands, unknown flags and remote sessions go to `anomalyco/tap/opencode-v2`. Use `opencode-swarm` or `ocm` for the enhanced launcher directly. `brew upgrade` updates the formula through stable opt links. To remove the integration, run `opencode-swarm uninstall` before `brew uninstall opencode-swarm`. An existing standalone `ocm` registration is restored when available.
+
 Live multitask coordination for OpenCode 2.x. The coordinator stays on the left. Real workers appear above its composer.
 
 ```text
