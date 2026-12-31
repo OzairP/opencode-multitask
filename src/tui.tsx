@@ -7,7 +7,7 @@ import { createStore } from "solid-js/store"
 import { nativeTranscript } from "./native"
 import { modelKey, rankedModels, recordPick, type ModelHistory } from "./model-picker"
 import { defaults, maxLeads, Multitask, type Settings, type SettingsChange } from "./rpc"
-import { activeWorker, affectsWorkers, createWorkerActivity, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
+import { activeWorker, rosterTargets, createWorkerActivity, loadWorkers, traceEntries, visibleWorkers, type Worker } from "./workers"
 
 const panelName = "opencode-multitask.trace"
 const spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -33,6 +33,7 @@ export default Plugin.define({
     const choose = (id: string) => { setSelected(id); context.ui.panel.open(panelName) }
     const refreshes = new Map<string, Promise<void>>()
     const dirty = new Set<string>()
+    const discovering = new Map<string, Set<string>>()
     let disposed = false
 
     function refresh(id: string) {
@@ -42,13 +43,26 @@ export default Plugin.define({
       const request = (async () => {
         do {
           dirty.delete(id)
-          const next = await rpc.get({ sessionID: id }, { location: location(id) })
-          const list = next.enabled ? await loadWorkers(context.client, id, activity, next.supervised) : []
-          if (disposed) return
-          setSettings(id, next)
-          setWorkers(id, list)
-          if (!next.enabled && currentID() === id && context.ui.panel.current()?.name === panelName) context.ui.panel.close()
-          if (currentID() === id) setError("")
+          const changed = new Set<string>()
+          discovering.set(id, changed)
+          try {
+            const next = await rpc.get({ sessionID: id }, { location: location(id) })
+            const list = next.enabled ? await loadWorkers(context.client, id, undefined, next.supervised) : []
+            if (disposed) return
+            // A worker may start before its first row has been published.
+            for (const worker of list) {
+              if (changed.has(worker.id)) dirty.add(id)
+              if (worker.activeSince !== undefined) worker.activity = activity.get(worker.id, worker.activeSince)
+            }
+            setSettings(id, next)
+            setWorkers(id, list)
+            if (!next.enabled && currentID() === id && context.ui.panel.current()?.name === panelName) context.ui.panel.close()
+            if (currentID() === id) setError("")
+          } catch (error) {
+            if (!dirty.has(id)) throw error
+          } finally {
+            discovering.delete(id)
+          }
         } while (dirty.has(id) && !disposed)
       })().finally(() => refreshes.delete(id))
       refreshes.set(id, request)
@@ -198,8 +212,18 @@ export default Plugin.define({
       if (!id) return
       if (event.type === "server.connected" || event.type === "plugin.updated") { refreshCurrent(); return }
       if (event.type === "session.agent.selected" && event.data.sessionID === id) { refreshCurrent(); return }
-      if (!settings[id]?.enabled) return
-      if (affectsWorkers(event, id, workers[id] ?? [])) refreshCurrent()
+      if (event.type === "session.tool.called" || event.type === "session.tool.success" || event.type === "session.tool.failed") {
+        const index = workers[id]?.findIndex(worker => worker.id === event.data.sessionID) ?? -1
+        if (index < 0) return
+        const worker = workers[id][index]
+        if (worker.activeSince !== undefined) setWorkers(id, index, "activity", activity.get(worker.id, worker.activeSince))
+        return
+      }
+      if (!settings[id]?.enabled && !discovering.has(id)) return
+      for (const target of rosterTargets(event)) {
+        if (target === id || workers[id]?.some(worker => worker.id === target)) { refreshCurrent(); break }
+        discovering.get(id)?.add(target)
+      }
     })
     const stopSettings = rpc.events.on("changed", (event) => {
       setSettings(event.data.sessionID, event.data.settings)

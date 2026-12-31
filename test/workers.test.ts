@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeClient, OpenCodeEvent, SessionInfo } from "@opencode/client"
-import { affectsWorkers, createWorkerActivity, loadWorkers, rosterTTL, visibleWorkers, traceEntries, type Worker } from "../src/workers"
+import { rosterTargets, createWorkerActivity, loadWorkers, rosterTTL, visibleWorkers, traceEntries } from "../src/workers"
 
 function tool(seq: number, type: string, data: Record<string, unknown> = {}) {
   return { type: `session.tool.${type}`, created: 100 + seq, durable: { seq },
@@ -12,7 +12,6 @@ test("activity starts on execution, tracks parallel calls and clears on success 
   activity.observe(tool(1, "input.started", { name: "read" }))
   expect(activity.get("ses_worker")).toBeUndefined()
   const read = tool(2, "called", { input: { path: "/private/project/results.json" } })
-  expect(affectsWorkers(read, "ses_root", [{ id: "ses_worker" } as Worker])).toBe(true)
   activity.observe(read)
   expect(activity.get("ses_worker")).toBe("Reading results.json")
   activity.observe(tool(3, "input.started", { id: "call_b", name: "shell" }))
@@ -23,6 +22,57 @@ test("activity starts on execution, tracks parallel calls and clears on success 
   activity.observe(tool(6, "success"))
   activity.observe(read)
   expect(activity.get("ses_worker")).toBeUndefined()
+})
+
+test("tool activity stays local; job changes target both sessions", () => {
+  for (const sessionID of ["root", "ses_worker"]) {
+    for (const type of ["called", "success", "failed"]) expect(rosterTargets(tool(1, type, { sessionID }))).toEqual([])
+  }
+  const job = { type: "experimental.job.updated", data: { info: { kind: "subagent", sessionID: "other", childSessionID: "ses_worker" } } } as OpenCodeEvent
+  expect(rosterTargets(job)).toEqual(["other", "ses_worker"])
+})
+
+test("large snapshots bound request concurrency and skip inboxes of active workers", async () => {
+  let concurrent = 0, peak = 0, inboxes = 0
+  async function request<T>(result: T) {
+    peak = Math.max(peak, ++concurrent)
+    await Promise.resolve()
+    concurrent--
+    return result
+  }
+  const sessions = Array.from({ length: 90 }, (_, i) => ({ id: `worker${i}`, parentID: "root", time: { created: i, updated: i } }))
+  const client = {
+    session: {
+      list: ({ parentID }: { parentID: string }) => request({ data: parentID === "root" ? sessions : [], cursor: {} }),
+      active: () => request({ worker0: {} }), inbox: { list: () => { inboxes++; return request([]) } }, form: { list: () => request([]) },
+    }, permission: { list: () => request([]) }, experimental: { job: { list: () => request([]) } },
+  } as unknown as OpenCodeClient
+  expect(await loadWorkers(client, "root")).toHaveLength(90)
+  expect(peak).toBeLessThanOrEqual(12)
+  expect(inboxes).toBe(89)
+})
+
+test("snapshot failure stops queued requests and waits for outstanding reads", async () => {
+  const gate = Promise.withResolvers<void>()
+  let started = 0
+  const client = {
+    session: {
+      list: async ({ parentID }: { parentID: string }) => {
+        if (parentID === "root") return { data: Array.from({ length: 90 }, (_, i) => ({ id: String(i), time: { created: i } })), cursor: {} }
+        if (++started === 1) throw new Error("disconnected")
+        await gate.promise
+        return { data: [], cursor: {} }
+      },
+      active: async () => ({}),
+    }, experimental: { job: { list: async () => [] } },
+  } as unknown as OpenCodeClient
+  let settled = false
+  const snapshot = loadWorkers(client, "root").catch(error => { settled = true; return error.message })
+  await Bun.sleep(0)
+  expect(settled).toBe(false)
+  gate.resolve()
+  expect(await snapshot).toBe("disconnected")
+  expect(started).toBeLessThanOrEqual(12)
 })
 
 test("activity ignores stale calls, mismatched messages and interrupted or disconnected runs", () => {
@@ -109,11 +159,9 @@ test("worker snapshots recover completed work, queued inputs, and descendant job
   expect(refreshed.map(worker => worker.id)).toEqual(workers.map(worker => worker.id))
 })
 
-test("worker question events refresh status without reacting to another conversation", () => {
-  const workers = [{ id: "ses_child" }] as Worker[]
+test("worker question events target the requesting session", () => {
   const event = { type: "form.created", data: { form: { sessionID: "ses_child" } } } as OpenCodeEvent
-  expect(affectsWorkers(event, "ses_parent", workers)).toBe(true)
-  expect(affectsWorkers(event, "ses_other", [])).toBe(false)
+  expect(rosterTargets(event)).toEqual(["ses_child"])
 })
 
 test("plain transcript preserves reasoning, tool inputs, outputs, errors, and final text", () => {
