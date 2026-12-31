@@ -7,6 +7,7 @@ export type Worker = {
   title: string
   modelLabel: string
   activity?: string
+  activeSince?: number
   status: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "idle"
   depth: number
   supervised?: boolean
@@ -84,17 +85,40 @@ export function createWorkerActivity() {
 }
 
 export async function loadWorkers(client: OpenCodeClient, sessionID: string, activity?: ReturnType<typeof createWorkerActivity>, supervised: readonly string[] = []): Promise<Worker[]> {
+  // Limit individual calls, never a subtree waiting for its own children.
+  let available = 12
+  const waiting: (() => void)[] = []
+  let failed = false
+  let failure: unknown
+  const drained = Promise.withResolvers<void>()
+  async function request<T>(run: () => Promise<T>) {
+    if (available) available--
+    else await new Promise<void>(resolve => waiting.push(resolve))
+    try {
+      if (!failed) return await run()
+    } catch (error) {
+      if (!failed) failure = error
+      failed = true
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else available++
+      if (failed && available === 12) drained.resolve()
+    }
+    await drained.promise
+    throw failure
+  }
   const links = new Map(supervised.map((id, i) => [supervised[i - 1] ?? sessionID, id]))
   async function children(parentID: string, depth = 0): Promise<{ session: SessionInfo; depth: number }[]> {
     const sessions: SessionInfo[] = []
     let cursor: string | undefined
     do {
-      const page = await client.session.list({ parentID, limit: 100, cursor })
+      const page = await request(() => client.session.list({ parentID, limit: 100, cursor }))
       sessions.push(...page.data)
       cursor = page.cursor.next ?? undefined
     } while (cursor)
     const linked = links.get(parentID)
-    if (linked) sessions.push({ ...await client.session.get({ sessionID: linked }), parentID })
+    if (linked) sessions.push({ ...await request(() => client.session.get({ sessionID: linked })), parentID })
     // The API sorts by last activity. Keep each sibling group anchored to the composer.
     sessions.sort((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
     return (await Promise.all(sessions.map(async (session) => [
@@ -102,22 +126,29 @@ export async function loadWorkers(client: OpenCodeClient, sessionID: string, act
     ]))).flat()
   }
   const [sessions, active, jobs] = await Promise.all([
-    children(sessionID), client.session.active(), Promise.all([sessionID, ...supervised].map(sessionID => client.experimental.job.list({ sessionID, descendants: true }))).then(pages => pages.flat()),
+    children(sessionID), request(() => client.session.active()),
+    Promise.all([sessionID, ...supervised].map(sessionID => request(() => client.experimental.job.list({ sessionID, descendants: true, status: "running" })))).then(pages => pages.flat()),
   ])
+  const runningJobs = new Set<string>()
+  for (const job of jobs) {
+    if (job.status !== "running") continue
+    runningJobs.add(job.sessionID)
+    if (job.kind === "subagent") runningJobs.add(job.childSessionID)
+  }
   return Promise.all(sessions.map(async ({ session, depth }): Promise<Worker> => {
-    const [pending, permissions, forms] = await Promise.all([
-      client.session.inbox.list({ sessionID: session.id }),
-      client.permission.list({ sessionID: session.id }),
-      client.session.form.list({ sessionID: session.id }),
+    const running = Boolean(active[session.id]) || runningJobs.has(session.id)
+    const [permissions, forms] = await Promise.all([
+      request(() => client.permission.list({ sessionID: session.id })),
+      request(() => client.session.form.list({ sessionID: session.id })),
     ])
-    const running = Boolean(active[session.id]) || jobs.some((job) => job.status === "running" &&
-      (job.sessionID === session.id || (job.kind === "subagent" && job.childSessionID === session.id)))
+    const pending = running || permissions.length || forms.length ? [] : await request(() => client.session.inbox.list({ sessionID: session.id }))
     const status = permissions.length || forms.length ? "waiting"
       : running ? "running" : pending.length ? "queued"
       : session.outcome === "succeeded" ? "done" : session.outcome === "failed" ? "failed"
       : session.outcome === "interrupted" ? "cancelled" : "idle"
     const label = status === "running" && active[session.id] && activity?.get(session.id, session.time.busy)
     return {
+      ...(status === "running" && active[session.id] ? { activeSince: session.time.busy ?? 0 } : {}),
       ...(label ? { activity: label } : {}),
       ...(supervised.includes(session.id) ? { supervised: true } : {}),
       id: session.id, parentID: session.parentID!, agent: session.agent ?? "subagent",
@@ -145,14 +176,18 @@ export function visibleWorkers(workers: readonly Worker[], now: number, selected
   return workers.filter(worker => visible.has(worker.id))
 }
 
-export function affectsWorkers(event: OpenCodeEvent, sessionID: string, workers: readonly Worker[]) {
-  if (event.type === "server.connected" || event.type === "plugin.updated") return true
+export function rosterTargets(event: OpenCodeEvent): string[] {
+  if (event.type === "experimental.job.updated") {
+    const job = event.data.info
+    return job.kind === "subagent" ? [job.sessionID, job.childSessionID] : [job.sessionID]
+  }
+  if (!/^(session\.(created|deleted|renamed|execution\.|idle|inbox\.|shell\.|synthetic|model\.selected|agent\.selected)|permission\.|form\.)/.test(event.type)) return []
   const data = event.type === "form.created" ? event.data.form : event.data
-  if (!data || typeof data !== "object") return false
-  const ids = new Set([sessionID, ...workers.map((worker) => worker.id)])
-  const relevant = ("sessionID" in data && typeof data.sessionID === "string" && ids.has(data.sessionID)) ||
-    ("parentID" in data && typeof data.parentID === "string" && ids.has(data.parentID))
-  return relevant && /^(session\.(created|deleted|renamed|execution\.|idle|inbox\.|shell\.|tool\.(called|success|failed)|synthetic|model\.selected|agent\.selected)|permission\.|form\.)/.test(event.type)
+  if (!data || typeof data !== "object") return []
+  const ids: string[] = []
+  if ("sessionID" in data && typeof data.sessionID === "string") ids.push(data.sessionID)
+  if ("parentID" in data && typeof data.parentID === "string") ids.push(data.parentID)
+  return ids
 }
 
 export function traceEntries(messages: readonly SessionMessageInfo[]) {
